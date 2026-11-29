@@ -64,3 +64,9 @@ test("an unavailable composer reports an error rather than successful attachment
   expect(host.reportError).toHaveBeenCalledWith("Composer unavailable");
   expect(host.show).not.toHaveBeenCalled();
 });
+
+test("chat search and hint share the bounded panel with a flexible results list", () => {
+  const panel = ChatAttachments({ workspaceId: "workspace", agentId: "receiver", styles, attach: () => "added" });
+  expect(panel.props.style).toMatchObject({ flex: 1, minHeight: 0, gap: 8 });
+  expect(elements(panel).find((node) => node.type === "ScrollView")?.props.style).toEqual({ flex: 1, minHeight: 0 });
+});

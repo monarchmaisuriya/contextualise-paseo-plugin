@@ -32,7 +32,7 @@ export function followLinkPills(client: PluginClientContext): () => void {
       : undefined;
     return (
       // Paseo's popover already pads its content, as Shell Yeah's relies on; no second padding here.
-      <View style={{ maxWidth: 420 }}>
+      <View style={{ width: "100%", maxWidth: 420 }}>
         <LinkedProjects key={`${props.host.id}:${props.workspaceId}:${props.agentId}`} hostId={props.host.id} workspaceId={props.workspaceId} agentId={props.agentId} styles={styles} openAgent={openAgent} attachChat={supportsComposerAttachments(client) ? (item) => attachChat(client, props.agentId, item) : undefined} />
       </View>
     );

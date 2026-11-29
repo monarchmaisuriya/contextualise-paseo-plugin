@@ -29,10 +29,10 @@ export function ChatAttachments({ agentId, workspaceId, hostId, styles, attach }
     }
   };
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
       <SearchField value={search} onChange={(value) => { setSearch(value); setShown(30); }} placeholder="Search chats by title, provider, or workspace" label="Chat to attach to this message" styles={styles} />
       <Text style={styles.note}>Adds a chat snapshot to this message, not a workspace link.</Text>
-      <ScrollView style={{ maxHeight: 260 }} keyboardShouldPersistTaps="handled" onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+      <ScrollView style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled" onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
         if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 80) setShown((count) => count + 30);
       }} scrollEventThrottle={100}>
         {rows.slice(0, shown).map((item) => <ListRow key={item.id} title={item.title} meta={item.subtitle} icon={ICONS.agent} onPress={() => pick(item)} disabled={picking || query.isFetching} accessibilityLabel={`Attach ${item.title} to this message`} styles={styles} />)}
