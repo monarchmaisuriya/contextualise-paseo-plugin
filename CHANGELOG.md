@@ -2,6 +2,14 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## 0.39.1 - 2026-11-30
+
+### Fixed
+
+- The Attached popover uses full-width, equal-width tabs and a shared content height across Projects, Workspaces, Chats, and Project files, including empty and loading results.
+- Chat guidance stays inside the shared height budget; result lists scroll without moving the footer when switching tabs.
+- New Chat and Fork Chat occupy equal-width footer columns with consistent spacing.
+
 ## 0.39.0 - 2026-11-26
 
 ### Added

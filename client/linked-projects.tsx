@@ -17,9 +17,9 @@ export const linksQuery = (workspaceId: string) => ["contextualise", "links", wo
 const PAGE = 30;
 // How close to the end of the list, in points, counts as reaching it.
 const NEAR_END = 80;
-// Paseo caps a plugin popover at 440 points (app/src/plugins/popover.tsx). The list takes what the
-// tabs, search box, buttons, and each attached row (about 50) leave, so the heading stays in view.
-const listHeight = (attached: number) => (attached === 0 ? 260 : Math.max(120, 240 - 50 * attached));
+// Every tab shares a height budget, including its search field and guidance. Attached rows leave
+// less space for results, but changing tabs or result counts never moves the footer.
+const panelHeight = (attached: number) => 40 + (attached === 0 ? 260 : Math.max(120, 240 - 50 * attached));
 
 // Any link change in this client tells the composer pills to relabel.
 const listeners = new Set<() => void>();
@@ -107,7 +107,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
   );
   const noun = tab === "projects" ? "project" : "workspace";
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ width: "100%", gap: 8 }}>
       {query.error ? <StateView state="error" text={`Could not load attached projects: ${errorText(query.error)}`} styles={styles} /> : null}
       {attachedCount ? (
         <View style={{ gap: 4 }}>
@@ -126,15 +126,16 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
         }}
         label="Attached button tabs"
         styles={styles}
-        stretch={!canAttachChat}
+        stretch
       />
+      <View style={{ width: "100%", height: panelHeight(attachedCount ?? 0), gap: 8 }}>
       {tab === "chats" && agentId && attachChat ? <ChatAttachments hostId={hostId} agentId={agentId} workspaceId={workspaceId} styles={styles} attach={attachChat} /> : tab === "files" ? (
-        <ProjectFiles workspaceId={workspaceId} attached={attachedFolders} maxHeight={listHeight(attachedCount ?? 0)} styles={styles} />
+        <ProjectFiles workspaceId={workspaceId} attached={attachedFolders} styles={styles} />
       ) : (
         <>
           <SearchField value={search} onChange={searchFor} placeholder={`Attach a ${noun}, or type a folder path`} label={`${noun} to attach`} styles={styles} />
           <ScrollView
-            style={{ maxHeight: listHeight(attachedCount ?? 0) }}
+            style={{ flex: 1, minHeight: 0 }}
             keyboardShouldPersistTaps="handled"
             scrollEventThrottle={100}
             onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
@@ -149,6 +150,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
           </ScrollView>
         </>
       )}
+      </View>
       {data?.sharedFolder && attachedCount ? (
         <View style={styles.inline}>
           <Icon name={ICONS.info} size={14} color={styles.colors.foregroundMuted} />
@@ -159,9 +161,9 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
         // Two equal choices, so neither is primary. Shown in every workspace: a chat started here is
         // known to be in this workspace even where several share a folder, so it gets the attached
         // projects and the summaries of this workspace's other chats.
-        <View style={[styles.row, { borderTopWidth: 1, borderColor: styles.colors.border, paddingTop: 8, justifyContent: "space-evenly" }]}>
-          <Button label="New Chat" icon={ICONS.add} styles={styles} onPress={() => starting.mutate(false)} disabled={starting.isPending} />
-          <Button label="Fork Chat" icon={ICONS.fork} styles={styles} onPress={() => starting.mutate(true)} disabled={starting.isPending} />
+        <View style={[styles.row, { borderTopWidth: 1, borderColor: styles.colors.border, paddingTop: 8 }]}>
+          <View style={styles.grow}><Button label="New Chat" icon={ICONS.add} styles={styles} onPress={() => starting.mutate(false)} disabled={starting.isPending} /></View>
+          <View style={styles.grow}><Button label="Fork Chat" icon={ICONS.fork} styles={styles} onPress={() => starting.mutate(true)} disabled={starting.isPending} /></View>
         </View>
       ) : null}
     </View>
@@ -172,7 +174,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
 // daemon and ranked like Attach > Project file. Picking a row copies its path the way `@` writes one,
 // since a plugin cannot write into the message box. The attached folders are part of the query key,
 // so attaching or detaching one lists again.
-function ProjectFiles({ workspaceId, attached, maxHeight, styles }: { workspaceId: string; attached: readonly string[]; maxHeight: number; styles: Styles }) {
+function ProjectFiles({ workspaceId, attached, styles }: { workspaceId: string; attached: readonly string[]; styles: Styles }) {
   const toast = useToast();
   const listFiles = useRpc(workspaceFilesRpc);
   const [search, setSearch] = useState("");
@@ -191,7 +193,7 @@ function ProjectFiles({ workspaceId, attached, maxHeight, styles }: { workspaceI
   return (
     <>
       <SearchField value={search} onChange={setSearch} placeholder="Search files and folders in attached projects" label="File or folder to copy" styles={styles} />
-      <ScrollView style={{ maxHeight }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
         {rows.map((row) => (
           <ListRow key={row.path} title={row.title} meta={row.project} icon={row.kind === "folder" ? ICONS.folder : ICONS.file} onPress={() => void copyPath(row.path, row.title)} accessibilityLabel={`Copy the path of ${row.title} in ${row.project}`} styles={styles} />
         ))}

@@ -190,6 +190,8 @@ The composer menu also offers **Attach > Workspace**. Picking a workspace adds a
 
 The **Attached** pill also offers **Chats**. Search and pick a chat to add the same snapshot as **Attach > Chat** to that exact chat's draft. Nothing is sent automatically, and no workspace link is created. The Project knowledge panel keeps its existing project/workspace controls without a Chats tab.
 
+The attachment popover uses full-width, equal-width tabs and a shared content height across views. Results scroll inside that space, including when a search has no matches, so switching tabs keeps the footer in place. **New Chat** and **Fork Chat** use equal-width columns.
+
 Workspace-grant replay records are stored until expiry. Before downgrading to an older writer of `links.json`, stop workspace-grant redemption and wait one hour for outstanding grants to expire; older writers do not preserve these records. Existing links remain detachable through Attached.
 
 Attach another project to one workspace, and every new Claude, Codex, or OpenCode chat in that workspace can search, read, and edit it as well as its own folder: a frontend workspace with its backend, for example. Other workspaces, including other workspaces of the same project, are not affected.
