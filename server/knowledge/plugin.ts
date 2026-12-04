@@ -204,7 +204,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
 
   // Every knowledge RPC but the Memorise check (Settings asks it) fails while knowledge is off, so
   // no screen can read or re-index a project then.
-  const handleOn = <Input extends z.ZodType, Output extends z.ZodType>(contract: PluginRpcContract<Input, Output>, handler: (input: z.output<Input>, context: PluginHandlerContext) => z.input<Output> | Promise<z.input<Output>>) =>
+  const handleOn = <Input extends z.ZodType, Output extends z.ZodType>(contract: PluginRpcContract<Input, Output>, handler: Parameters<typeof server.handle<Input, Output>>[1]) =>
     server.handle(contract, async (input, context) => {
       if (!(await knowledgeOn())) throw new Error(KNOWLEDGE_OFF);
       return handler(input, context);
