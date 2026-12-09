@@ -1,7 +1,7 @@
 {
   "name": "contextualise",
   "private": true,
-  "version": "0.39.3",
+  "version": "0.39.4",
   "files": [
     "paseo-plugin.json",
     "contextualise.png",
@@ -24,7 +24,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.19.1",
+    "@getpaseo/plugin": "0.20.2",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22.20.5",
     "@types/react": "~19.2.0",
