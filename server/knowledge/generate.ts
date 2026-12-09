@@ -7,7 +7,7 @@ import type { PaseoApi } from "../paseo-types";
 import { redactSecrets } from "../secrets";
 import { jsonObjectIn } from "../vendor-fetch";
 import type { WorkerJob } from "../workers";
-import { DailyRuns, QuietTimers, RunQueue } from "./background-runs";
+import { DailyRuns, QuietActivity, QuietTimers, RunQueue } from "./background-runs";
 import type { KnowledgeBase } from "./base";
 import { AREA_PREFIX, factsFor } from "./facts";
 import { readProjectFile } from "./files";
@@ -131,6 +131,7 @@ export class Generator {
   private readonly queue: RunQueue;
   private readonly daily: DailyRuns;
   private readonly timers = new QuietTimers();
+  private readonly activity = new QuietActivity();
   private readonly statuses = new Map<string, GenerationStatus>();
   private readonly now: () => Date;
 
@@ -145,6 +146,7 @@ export class Generator {
   }
 
   stop(): void {
+    this.activity.stop();
     this.timers.stop();
   }
 
@@ -159,12 +161,22 @@ export class Generator {
 
   // After each finished turn: summarise the session once the agent has been quiet for the set
   // minutes. A new turn restarts the wait.
-  async schedule(paseo: PaseoApi, project: ProjectRoot, agent: GenerationAgent): Promise<void> {
+  turnStarted(agentId: string, turnId?: string | null): void {
+    this.activity.start(agentId, turnId);
+    this.timers.clear(agentId);
+  }
+
+  turnEnded(agentId: string, turnId?: string | null): () => boolean {
+    return this.activity.end(agentId, turnId);
+  }
+
+  async schedule(paseo: PaseoApi, project: ProjectRoot, agent: GenerationAgent, idle = this.turnEnded(agent.id)): Promise<void> {
     const values = await this.deps.settings();
-    if (!values.knowledgeGenerate) return;
+    if (!values.knowledgeGenerate || !idle()) return;
     this.timers.set(agent.id, values.knowledgeGenerateIdleMinutes * 60_000, () => {
       void this.serialize(async () => {
-        if ((await this.summarize(paseo, project, agent, "grown")) === "done") await this.describe(paseo, project, false);
+        if (!idle()) return;
+        if ((await this.summarize(paseo, project, agent, "grown", idle)) === "done" && idle()) await this.describe(paseo, project, false, idle);
       }).catch((error: unknown) => console.error(`[contextualise] could not summarise agent ${agent.id}: ${String(error)}`));
     });
   }
@@ -175,7 +187,7 @@ export class Generator {
   // refresh starts a background agent, and a long session went quiet, and was summarised again, after
   // almost every message. The daily refresh keeps a session current whose count cannot double, such as
   // one past the timeline's read limit. A summary that does not say what it covers is replaced.
-  async summarize(paseo: PaseoApi, project: ProjectRoot, agent: GenerationAgent, refresh: "changed" | "grown" = "changed"): Promise<"done" | "skipped" | "capped"> {
+  async summarize(paseo: PaseoApi, project: ProjectRoot, agent: GenerationAgent, refresh: "changed" | "grown" = "changed", admitted = () => true): Promise<"done" | "skipped" | "capped"> {
     const values = await this.deps.settings();
     if (!values.knowledgeEnabled || !values.knowledgeGenerate || !(await this.deps.prefs.get(project.key)).enabled) return "skipped";
     const observedAt = this.now().toISOString();
@@ -193,10 +205,12 @@ export class Generator {
     const slice = sliceTranscript(entries.map((entry) => entry.item));
     if (!task || slice.userMessages === 0) return "skipped";
     if (!(await this.takeRun())) return "capped";
+    const root = await this.deps.root();
+    if (!admitted()) return "skipped";
     const provider = providerFor(values.knowledgeGenerateProvider, agent.provider);
     const reply = await this.deps.runWorker(
       paseo,
-      await this.deps.root(),
+      root,
       {
         provider,
         model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel,
@@ -206,6 +220,7 @@ export class Generator {
         outputSchema: SUMMARY_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
         notify: values.notifyBackgroundWork,
         kind: "text",
+        admitted,
       },
       () => undefined,
     );
@@ -224,10 +239,12 @@ export class Generator {
     return "done";
   }
 
-  private async worker(paseo: PaseoApi, title: string, prompt: string, outputSchema: Record<string, unknown>): Promise<string> {
+  private async worker(paseo: PaseoApi, title: string, prompt: string, outputSchema: Record<string, unknown>, admitted = () => true): Promise<string | null> {
     const values = await this.deps.settings();
     const provider = providerFor(values.knowledgeGenerateProvider, null);
-    return this.deps.runWorker(paseo, await this.deps.root(), { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title, prompt, timeoutMs: WORKER_TIMEOUT_MS, outputSchema, notify: values.notifyBackgroundWork, kind: "text" }, () => undefined);
+    const root = await this.deps.root();
+    if (!admitted()) return null;
+    return this.deps.runWorker(paseo, root, { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title, prompt, timeoutMs: WORKER_TIMEOUT_MS, outputSchema, notify: values.notifyBackgroundWork, kind: "text", admitted }, () => undefined);
   }
 
   private async enabled(project: ProjectRoot): Promise<boolean> {
@@ -243,7 +260,7 @@ export class Generator {
   // The project overview (kept as the project description) and one line per area, from the
   // project's facts, README, document titles, and recent work. Without `force`, only when there is
   // no overview yet, or the structure changed and the overview is older than DESCRIBE_AFTER_MS.
-  async describe(paseo: PaseoApi, project: ProjectRoot, force: boolean): Promise<"done" | "skipped" | "capped" | "current"> {
+  async describe(paseo: PaseoApi, project: ProjectRoot, force: boolean, admitted = () => true): Promise<"done" | "skipped" | "capped" | "current"> {
     if (!(await this.enabled(project))) return "skipped";
     const { store, facts } = await this.currentFacts(project);
     const describedAt = Date.parse(store.getMeta("describedAt") ?? "");
@@ -266,7 +283,8 @@ export class Generator {
       "Recent work, newest first:",
       ...store.tasks(DESCRIBE_TASKS).map((task) => `- ${task.endedAt.slice(0, 10)} ${task.generatedTitle ?? task.title}`),
     ].join("\n");
-    const reply = await this.worker(paseo, `contextualise: describe ${project.key}`, `${DESCRIBE_PROMPT}\n\n<material>\n${redactSecrets(material)}\n</material>`, DESCRIBE_OUTPUT_SCHEMA as unknown as Record<string, unknown>);
+    const reply = await this.worker(paseo, `contextualise: describe ${project.key}`, `${DESCRIBE_PROMPT}\n\n<material>\n${redactSecrets(material)}\n</material>`, DESCRIBE_OUTPUT_SCHEMA as unknown as Record<string, unknown>, admitted);
+    if (reply === null) return "skipped";
     const parsed = describeSchema.parse(jsonObjectIn(reply));
     const known = new Set(facts.areas.map((area) => area.path));
     // Lines for paths the facts do not have are dropped; long lines are cut, not trusted to fit.
@@ -298,6 +316,7 @@ export class Generator {
       ...store.documents(2_000).filter((document) => inArea(document.path)).slice(0, 15).map((document) => `- ${document.path} "${document.title}"`),
     ].join("\n");
     const reply = await this.worker(paseo, `contextualise: explain ${areaLabel(path)}`, `${EXPLAIN_PROMPT}\n\n<material>\n${redactSecrets(material)}\n</material>`, EXPLAIN_OUTPUT_SCHEMA as unknown as Record<string, unknown>);
+    if (reply === null) return "skipped";
     const { explanation } = explainSchema.parse(jsonObjectIn(reply));
     store.replaceSource({ path: `${AREA_PREFIX}${path}`, kind: "brief", blob: `generated:${this.now().toISOString()}`, chunks: [{ title: `About ${areaLabel(path)}`, body: redactSecrets(explanation), line: 1 }] });
     return "done";

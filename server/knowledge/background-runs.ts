@@ -66,6 +66,38 @@ export class DailyRuns {
   }
 }
 
+// A quiet-period admission belongs to one ended turn, not whichever turn is current after an await.
+export class QuietActivity {
+  private readonly turns = new Map<string, { turnId: string | null; active: boolean }>();
+  private stopped = false;
+
+  start(id: string, turnId: string | null = null): void {
+    this.turns.set(id, { turnId, active: true });
+  }
+
+  end(id: string, turnId?: string | null): () => boolean {
+    const previous = this.turns.get(id);
+    if (turnId !== undefined && previous?.turnId && previous.turnId !== turnId) return () => false;
+    const ended = { turnId: turnId ?? previous?.turnId ?? null, active: false };
+    this.turns.set(id, ended);
+    return () => !this.stopped && this.turns.get(id) === ended;
+  }
+
+  idle(id: string): () => boolean {
+    const turn = this.turns.get(id);
+    return () => !this.stopped && this.turns.get(id) === turn && !turn?.active;
+  }
+
+  invalidate(id: string): void {
+    const turn = this.turns.get(id);
+    this.turns.set(id, { turnId: turn?.turnId ?? null, active: turn?.active ?? false });
+  }
+
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
 // One timer per key: setting it again restarts the wait.
 export class QuietTimers {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();

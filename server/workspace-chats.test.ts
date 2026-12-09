@@ -36,6 +36,7 @@ describe("WorkspaceSummaries", () => {
   let reads: number;
   let queue: RunQueue;
   let fetchFor: () => TimelineFetch;
+  let settings: () => Promise<SnapshotSettings>;
   // Every queued run finished.
   const drained = () => queue.run(async () => undefined);
   const make = () => {
@@ -43,7 +44,7 @@ describe("WorkspaceSummaries", () => {
     store = new SummaryStore(async () => join(home, "chat-summaries.json"));
     return new WorkspaceSummaries({
       store,
-      settings: async () => values,
+      settings: () => settings(),
       queue,
       daily: { take: async () => runsLeft-- > 0, available: async () => runsLeft > 0 } as unknown as DailyRuns,
       summarisable: async (_paseo, chat) => mine.has(chat.id),
@@ -71,6 +72,7 @@ describe("WorkspaceSummaries", () => {
     reads = 0;
     queue = new RunQueue();
     fetchFor = () => oneMessage;
+    settings = async () => values;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -102,6 +104,59 @@ describe("WorkspaceSummaries", () => {
     expect(reads).toBe(0);
   });
 
+  it("cancels the quiet timer when a new turn starts and waits for that turn to end", async () => {
+    const summaries = make();
+    await summaries.turnEnded(paseo, chat("c1"));
+    summaries.turnStarted("c1", "new-turn");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await drained();
+    expect(writes).toEqual([]);
+    await summaries.turnEnded(paseo, chat("c1"));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await drained();
+    expect(writes).toEqual(["c1"]);
+  });
+
+  it("does not rearm from an end handler whose settings resolve after a newer turn starts", async () => {
+    const summaries = make();
+    let release!: (values: SnapshotSettings) => void;
+    settings = () => new Promise((resolve) => (release = resolve));
+    const ending = summaries.turnEnded(paseo, chat("c1"), "old");
+    summaries.turnStarted("c1", "new");
+    release(values);
+    await ending;
+    settings = async () => values;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await drained();
+    expect(reads).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  it("rejects a stale end event and queued backfill while the next turn is active", async () => {
+    const summaries = make();
+    let release!: () => void;
+    const blocked = queue.run(() => new Promise<void>((resolve) => (release = resolve)));
+    await Promise.resolve();
+    summaries.enqueue(paseo, chat("c1"));
+    summaries.turnStarted("c1", "new");
+    await summaries.turnEnded(paseo, chat("c1"), "old");
+    release();
+    await blocked;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await drained();
+    expect(reads).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  it("accepts the ended turn ID when the turn-start hook had no ID yet", async () => {
+    const summaries = make();
+    summaries.turnStarted("c1", null);
+    await summaries.turnEnded(paseo, chat("c1"), "assigned-turn");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await drained();
+    expect(writes).toEqual(["c1"]);
+  });
+
   it("runs a chat once when its quiet timer and a backfill both queue it", async () => {
     const summaries = make();
     summaries.enqueue(paseo, chat("c1"));
@@ -110,6 +165,55 @@ describe("WorkspaceSummaries", () => {
     expect(writes).toEqual(["c1"]);
     // One run: a second would read the timeline again, even with nothing new to write.
     expect(reads).toBe(1);
+  });
+
+  it("retains the newest quiet summary when an obsolete job is still queued", async () => {
+    const summaries = make();
+    let release!: () => void;
+    const blocked = queue.run(() => new Promise<void>((resolve) => (release = resolve)));
+    await Promise.resolve();
+    summaries.enqueue(paseo, chat("c1"));
+    summaries.turnStarted("c1", "new");
+    await summaries.turnEnded(paseo, chat("c1"), "new");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    release();
+    await blocked;
+    await drained();
+    expect(reads).toBe(1);
+    expect(writes).toEqual(["c1"]);
+    expect(await store.get("c1")).toMatchObject({ complete: true });
+  });
+
+  it("backfills an idle chat after history is reenabled without reviving its forgotten queued job", async () => {
+    const summaries = make();
+    let release!: () => void;
+    const blocked = queue.run(() => new Promise<void>((resolve) => (release = resolve)));
+    await Promise.resolve();
+    summaries.enqueue(paseo, chat("c1"));
+    mine.delete("c1");
+    await summaries.forget("c1");
+    mine.add("c1");
+    summaries.backfill(paseo, [chat("c1")], {});
+    release();
+    await blocked;
+    await drained();
+    expect(reads).toBe(1);
+    expect(writes).toEqual(["c1"]);
+    expect(await store.get("c1")).toMatchObject({ complete: true });
+  });
+
+  it("preserves a real active turn when forgetting invalidates its summary work", async () => {
+    const summaries = make();
+    summaries.turnStarted("c1", "active");
+    await summaries.forget("c1");
+    summaries.backfill(paseo, [chat("c1")], {});
+    await drained();
+    expect(reads).toBe(0);
+    expect(writes).toEqual([]);
+    await summaries.turnEnded(paseo, chat("c1"), "active");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await drained();
+    expect(writes).toEqual(["c1"]);
   });
 
   it("backfills only chats without a summary or active since it was written", async () => {

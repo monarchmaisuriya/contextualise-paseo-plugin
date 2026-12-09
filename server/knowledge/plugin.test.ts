@@ -10,6 +10,8 @@ import { KNOWLEDGE_SERVER } from "./mcp";
 import { contributeKnowledge, type KnowledgeContribution } from "./plugin";
 import { SECTION_END, SECTION_START } from "./section";
 import { KnowledgeStore } from "./store";
+import { Generator } from "./generate";
+import { WorkspaceSummaries } from "../workspace-chats";
 
 type Handler = (...args: never[]) => unknown;
 
@@ -482,6 +484,38 @@ describe("contributeKnowledge", () => {
     expect((await create(top)).config.systemPrompt).toContain('"Document the queue" (completed; README.md)');
   });
 
+  it("records turn activity before an end hook awaits and carries that admission into delayed scheduling", async () => {
+    const summaryStart = vi.spyOn(WorkspaceSummaries.prototype, "turnStarted");
+    const generationStart = vi.spyOn(Generator.prototype, "turnStarted");
+    let reached!: () => void;
+    const captured = new Promise<void>((resolve) => (reached = resolve));
+    const turnEnded = Generator.prototype.turnEnded;
+    const ended = vi.spyOn(Generator.prototype, "turnEnded").mockImplementation(function (this: Generator, ...args) {
+      const admission = turnEnded.apply(this, args);
+      reached();
+      return admission;
+    });
+    const schedule = vi.spyOn(Generator.prototype, "schedule");
+    try {
+      await emit("agent.turn_started", { agent: { id: "a1" }, turnId: "old" });
+      const ending = emit("agent.turn_ended", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, turnId: "old", outcome: { kind: "completed" } });
+      await captured;
+      const admission = ended.mock.results[0].value as () => boolean;
+      expect(admission()).toBe(true);
+      await emit("agent.turn_started", { agent: { id: "a1" }, turnId: "new" });
+      expect(summaryStart).toHaveBeenLastCalledWith("a1", "new");
+      expect(generationStart).toHaveBeenLastCalledWith("a1", "new");
+      await ending;
+      expect(schedule.mock.calls[0][3]).toBe(admission);
+      expect(admission()).toBe(false);
+    } finally {
+      summaryStart.mockRestore();
+      generationStart.mockRestore();
+      ended.mockRestore();
+      schedule.mockRestore();
+    }
+  });
+
   describe("summaries of the workspace's other chats", () => {
     const createWith = (config: Record<string, unknown>, env?: Record<string, string>) =>
       (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top, ...config }, ...(env ? { env } : {}) } }, { paseo });
@@ -920,6 +954,16 @@ describe("contributeKnowledge", () => {
       const other = await createIn(web2);
       expect(other.config.providerOptions).toBeUndefined();
       expect(other.config.systemPrompt ?? "").not.toContain("## Attached projects");
+    });
+
+    it("uses the authoritative create workspace even when a shared-folder marker names another workspace", async () => {
+      workspaceEntries.push({ id: "w3", workspaceDirectory: top, projectId: "p-web" });
+      await call("links.add", { workspaceId: "w1", path: api });
+      await call("links.add", { workspaceId: "w3", path: web2 });
+      const createFor = (workspaceId: string | null) =>
+        (before.get("agent.create") as (input: unknown, context: unknown) => Promise<Created>)({ request: { workspaceId, config: { provider: "claude", cwd: top }, env: { CONTEXTUALISE_LINK_WORKSPACE: "w1" } } }, { paseo });
+      expect((await createFor("w3")).config.providerOptions).toEqual({ additionalDirectories: [web2] });
+      expect((await createFor(null)).config.providerOptions).toBeUndefined();
     });
 
     it("gives a provider other than Claude, Codex, or OpenCode no folder options, and says why", async () => {
