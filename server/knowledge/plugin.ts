@@ -1303,7 +1303,8 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     const result = prepareContext(store, { name: repoKey.split("/").at(-1) ?? repoKey, repoKey }, mode, ids, prefix, map.text ? withoutMarkers(map.text) : null, refreshed !== "fresh");
     if (refreshed === "failed") result.receipt.freshness = "unknown";
     deps.activity?.record(result.receipt, repoKey);
-    return result;
+    const indexedAt = store.getMeta("indexedAt");
+    return { ...result, provenance: { projectKey: repo.key, projectPath: repo.top, preparedAt: new Date().toISOString(), ...(indexedAt ? { indexedAt } : {}) } };
   });
   // The live agents working in a project: not archived, not Paseo's own, and in a folder of the
   // project. An agent whose folder cannot be resolved (gone, unreadable, git refusing it) is not

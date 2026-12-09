@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { contextActivityRpc, contextRecordingRpc, prepareContextRpc, type ContextMode } from "../shared/context";
 import { searchKnowledgeRpc } from "../shared/knowledge";
-import { activityTotals, sizeLine, SOURCE_LABELS, unexpiredEvents } from "./context-text";
+import { activityTotals, contextExplanation, preparedReceiptText, provenanceLines, sizeLine, SOURCE_LABELS, unexpiredEvents } from "./context-text";
 import { errorText } from "./errors";
 import { Button, Chip, ListRow, ReaderSheet, SearchField, SectionHeader, Segmented, StateView, type Styles } from "./kit";
 
@@ -44,10 +44,12 @@ export function ContextView({ repoKey, styles }: { repoKey: string; styles: Styl
       {r && (mode !== "selected" || selected.length > 0) ? <View style={{ gap: 8, padding: 16, borderWidth: 1, borderColor: styles.colors.border, borderRadius: 10, backgroundColor: styles.colors.surface1 }}>
         <Text style={styles.heading}>Prepared attachment</Text>
         <Text style={styles.body}>{sizeLine(r)}</Text>
-        <Text style={styles.note}>{r.included} included · {r.omitted} omitted · {r.freshness}. This is a preview, not proof that a model received it.</Text>
+        {contextExplanation(r).map((line) => <Text key={line} style={styles.note}>{line}</Text>)}
+        {prepared.data ? <Text selectable style={styles.note}>{provenanceLines(prepared.data).join("\n")}</Text> : null}
         {prepared.data?.omissions.length ? <Text style={styles.note}>Not included: {prepared.data.omissions.join(", ")}</Text> : null}
         <View style={styles.wrap}>
           <Button label="Copy prepared context" kind="primary" onPress={() => { if (prepared.data) void copyText(prepared.data.text).then(() => toast.show("Prepared context copied", { variant: "success" }), (error) => toast.error(errorText(error))); }} styles={styles} />
+          <Button label="Copy receipt" onPress={() => { if (prepared.data) return copyText(preparedReceiptText(prepared.data, new Date().toISOString())).then(() => toast.show("Metadata-only receipt copied", { variant: "success" }), (error) => toast.error(errorText(error))); }} styles={styles} />
           <Button label="Read preview" onPress={() => setPreview(true)} styles={styles} />
           <Button label={prepared.isFetching ? "Refreshing…" : "Refresh"} disabled={prepared.isFetching} onPress={() => void prepared.refetch()} styles={styles} />
         </View>
@@ -88,13 +90,14 @@ export function DiagnosticsView({ repoKey, styles }: { repoKey: string; styles: 
       <Segmented options={[{ value: "project", label: "This project" }, { value: "host", label: "All host activity" }]} value={allHost ? "host" : "project"} onChange={(value) => setAllHost(value === "host")} label="Activity scope" styles={styles} />
       {activity.error ? <StateView state="error" text={errorText(activity.error)} styles={styles} /> : null}
       <Text style={styles.body}>{totals.calls} retrieval calls · {totals.empty} empty · {totals.failed} failed · {totals.repeated} same results observed again</Text>
-      <Text style={styles.note}>Retained events only · {totals.bytes.toLocaleString("en-US")} bytes · median handler time {totals.medianMs === null ? "unavailable" : `${Math.round(totals.medianMs)} ms`}{activity.data?.evicted ? ` · ${activity.data.evicted} older events evicted` : ""}. A repeated read may be necessary after compaction.</Text>
+      <Text style={styles.note}>Retained events only · {totals.bytes.toLocaleString("en-US")} bytes · median handler time {totals.medianMs === null ? "unavailable" : `${Math.round(totals.medianMs)} ms`}{activity.data?.evicted ? ` · ${activity.data.evicted} older events evicted` : ""}. A repeated read may be necessary after compaction; it does not prove stale content or wasted work.</Text>
+      <Text style={styles.note}>Calls count Returned events only. Prepared means text assembled; Configured means context or tools made available; Returned means a handler returned a result. None confirms model delivery or use. Project filtering is an association, not a receiving-workspace identity.</Text>
     </View>
     <SectionHeader label="Latest activity" count={events.length} styles={styles} />
     {events.length === 0 ? <Text style={[styles.muted, pad]}>No retained activity in this scope. Attachments without a project are visible under All host activity.</Text> : null}
     {events.map((event) => <View key={event.id}>
       <ListRow title={event.tool ?? SOURCE_LABELS[event.source]} meta={`${event.state} · ~${event.tokens} tokens · ${event.outcome}`} onPress={() => setExpanded(expanded === event.id ? null : event.id)} accessibilityLabel={`${event.tool ?? SOURCE_LABELS[event.source]}, ${event.state}, ${event.tokens} estimated tokens; show details`} styles={styles} />
-      {expanded === event.id ? <Text style={[styles.note, pad, { paddingBottom: 12 }]}>{sizeLine(event)}{"\n"}{event.at} · {event.included} included · {event.omitted} omitted{event.repeated ? " · same result observed again" : ""}{event.durationMs === null ? "" : ` · ${Math.round(event.durationMs)} ms handler time`}</Text> : null}
+      {expanded === event.id ? <Text style={[styles.note, pad, { paddingBottom: 12 }]}>{contextExplanation(event).join("\n")}{"\n"}{sizeLine(event)}{"\n"}{event.at}{event.repeated ? " · same result observed again (not a freshness check)" : ""}{event.durationMs === null ? "" : ` · ${Math.round(event.durationMs)} ms handler time`}</Text> : null}
     </View>)}
   </>;
 }

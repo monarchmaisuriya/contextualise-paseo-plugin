@@ -12,6 +12,7 @@ import { SECTION_END, SECTION_START } from "./section";
 import { KnowledgeStore } from "./store";
 import { Generator } from "./generate";
 import { WorkspaceSummaries } from "../workspace-chats";
+import { preparedContextSchema } from "../../shared/context";
 
 type Handler = (...args: never[]) => unknown;
 
@@ -312,6 +313,19 @@ describe("contributeKnowledge", () => {
     expect(result.receipt.bytes).toBe(Buffer.byteLength(result.text));
     expect(result.text).toMatch(/^Attach grant \(project_attach\): /);
     await expect(call("knowledge.prepare-context", { repoKey, mode: "selected", ids: [] })).rejects.toThrow("Choose at least one entry");
+  });
+
+  it("returns only owner-known project provenance with preparation and index times, never a receiving workspace", async () => {
+    await create(top);
+    const { projects } = await call("knowledge.projects", {}) as { projects: { repoKey: string }[] };
+    const result = preparedContextSchema.parse(await call("knowledge.prepare-context", { repoKey: projects[0].repoKey, mode: "overview", ids: [] }));
+    expect(result.provenance).toMatchObject({ projectKey: projects[0].repoKey, projectPath: top });
+    expect(result.provenance?.preparedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.provenance?.indexedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.provenance).not.toHaveProperty("workspaceId");
+    expect(result.provenance).not.toHaveProperty("projectId");
+    expect(result.provenance).not.toHaveProperty("text");
+    expect(result.receipt.state).toBe("prepared");
   });
 
   it("refreshes indexed content before preparing a selected entry", async () => {

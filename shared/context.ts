@@ -35,10 +35,20 @@ export const contextRecordingRpc = defineRpc({ name: "context.recording", input:
 
 export const contextModeSchema = z.enum(["overview", "selected", "full"]);
 export type ContextMode = z.infer<typeof contextModeSchema>;
+export const preparedContextSchema = z.object({
+  text: z.string(), receipt: contextReceiptSchema, omissions: z.array(z.string()).max(20),
+  provenance: z.object({
+    projectKey: z.string().min(1).max(4096).optional(),
+    projectPath: z.string().min(1).max(4096).optional(),
+    preparedAt: z.iso.datetime().optional(),
+    indexedAt: z.iso.datetime().optional(),
+  }).optional(),
+});
+export type PreparedContext = z.infer<typeof preparedContextSchema>;
 export const prepareContextRpc = defineRpc({
   name: "knowledge.prepare-context",
   input: z.object({ repoKey: z.string().min(1), mode: contextModeSchema, ids: z.array(z.string().min(1).max(600)).max(20).default([]) }),
-  output: z.object({ text: z.string(), receipt: contextReceiptSchema, omissions: z.array(z.string()).max(20) }),
+  output: preparedContextSchema,
 });
 
 export const taskRelationsRpc = defineRpc({
