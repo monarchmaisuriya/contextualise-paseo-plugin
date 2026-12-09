@@ -2,6 +2,17 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## 0.39.3 - 2026-12-09
+
+### Fixed
+
+- Remove retired conversation ranges from the history cache after rewind, including retirement-only incremental pages.
+- Prefer the workspace identity supplied during agent creation; infer from directories only when the host omits that field.
+- Cancel obsolete quiet-period work when another turn starts and recheck admission immediately before launching summary helpers.
+- Preserve a newer quiet request behind stale queued work, and allow idle-chat backfill after history is restored without inventing an active turn.
+- Apply deadline checks before startup operations and when accepting results. Ask the daemon to auto-archive single-turn helpers after their terminal turn; immediate cancellation of unfinished helpers during plugin unload is not guaranteed.
+- Bound permission waiting to the job deadline and archive attempts to a separate 1-second cleanup window, logging unconfirmed termination.
+
 ## 0.39.1 - 2026-11-30
 
 ### Fixed

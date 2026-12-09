@@ -11,6 +11,7 @@ import { DESCRIBE_AFTER_MS, Generator, LINE_MAX_CHARS } from "./generate";
 import { ProjectPrefsStore } from "./prefs";
 import { BRIEF_ID } from "./store";
 import { SymbolReader } from "./symbols";
+import { RunQueue } from "./background-runs";
 import type { TimelineEntry } from "./task-log";
 
 const at = (item: unknown): TimelineEntry => ({ item: item as TimelineEntry["item"], timestamp: "2026-10-29T10:00:00.000Z" });
@@ -34,6 +35,9 @@ describe("Generator", () => {
   } as unknown as PaseoApi;
   let generator: Generator;
   let clock: Date;
+  let runs: RunQueue;
+  let settings: () => Promise<SnapshotSettings>;
+  let readTimeline: (paseo: PaseoApi, agentId: string) => Promise<TimelineEntry[]>;
   const project = async () => (await base.repoFor(top))!;
 
   beforeEach(() => {
@@ -66,13 +70,17 @@ describe("Generator", () => {
     jobs.length = 0;
     clock = new Date("2026-10-29T13:00:00.000Z");
     runWorker.mockClear();
+    runs = new RunQueue();
+    settings = async () => values;
+    readTimeline = async (_paseo, agentId) => timelines[agentId] ?? [];
     generator = new Generator({
+      runs,
       base,
       prefs: new ProjectPrefsStore(async () => join(root, "knowledge")),
       root: async () => root,
-      settings: async () => values,
+      settings: () => settings(),
       runWorker,
-      readTimeline: async (_paseo, agentId) => timelines[agentId] ?? [],
+      readTimeline: (handle, agentId) => readTimeline(handle, agentId),
       now: () => clock,
     });
   });
@@ -261,6 +269,101 @@ describe("Generator", () => {
       vi.useRealTimers();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(runWorker).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts no quiet-period helper while a newer turn is active", async () => {
+    const repo = await project();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      values = { ...values, knowledgeGenerateIdleMinutes: 5 };
+      await generator.schedule(paseo, repo, agents[0]);
+      generator.turnStarted("a1", "new-turn");
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      vi.useRealTimers();
+      await runs.run(async () => undefined);
+      expect(jobs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects delayed scheduling captured before a newer turn starts", async () => {
+    const repo = await project();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const idle = generator.turnEnded("a1", "old");
+      generator.turnStarted("a1", "new");
+      await generator.schedule(paseo, repo, agents[0], idle);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      await runs.run(async () => undefined);
+      expect(jobs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not rearm when schedule settings resolve after a new turn starts", async () => {
+    const repo = await project();
+    let release!: (value: SnapshotSettings) => void;
+    settings = () => new Promise((resolve) => (release = resolve));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const scheduling = generator.schedule(paseo, repo, agents[0]);
+      generator.turnStarted("a1", "new");
+      release(values);
+      await scheduling;
+      settings = async () => values;
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      await runs.run(async () => undefined);
+      expect(jobs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects a quiet timer already queued behind another job when a new turn starts", async () => {
+    const repo = await project();
+    let release!: () => void;
+    const blocked = runs.run(() => new Promise<void>((resolve) => (release = resolve)));
+    await Promise.resolve();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      values = { ...values, knowledgeGenerateIdleMinutes: 5 };
+      await generator.schedule(paseo, repo, agents[0]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      generator.turnStarted("a1", "new");
+      release();
+      await blocked;
+      await runs.run(async () => undefined);
+      expect(jobs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks admission after timeline reading started before a new turn", async () => {
+    const repo = await project();
+    let release!: () => void;
+    let entered!: () => void;
+    const reading = new Promise<void>((resolve) => (entered = resolve));
+    readTimeline = async () => {
+      entered();
+      await new Promise<void>((resolve) => (release = resolve));
+      return timelines.a1;
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      values = { ...values, knowledgeGenerateIdleMinutes: 5 };
+      await generator.schedule(paseo, repo, agents[0]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await reading;
+      generator.turnStarted("a1", "new");
+      release();
+      await runs.run(async () => undefined);
+      expect(jobs).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

@@ -299,9 +299,9 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     return `Attached ${name} (${folder}) to this workspace. knowledge_search now covers it${repoKey ? ` (project key ${repoKey})` : ""}, and every new chat here can read and edit it. This chat can read it; editing outside your own folder may need M's approval. M can detach it with the Attached button above the message box.`;
   };
 
-  // The workspace a new chat is in and its links. Paseo gives the hook no workspace id, so it is the
-  // one Contextualise named when it created the chat, or the only workspace at the chat's folder;
-  // when several share the folder, none is chosen. `folderShared`: several workspaces share the
+  // The request's workspace is authoritative. Older hosts omit it: use the marker or the only
+  // workspace at the chat's folder then; when several share the folder, none is chosen.
+  // `folderShared`: several workspaces share the
   // chat's folder, so none could be chosen. `failed`: the lookup itself failed, with why.
   const linkedFor = async (paseo: PaseoApi, request: PluginBeforeRequests["agent.create"]): Promise<{ workspaceId: string | null; folderShared?: boolean; failed?: string; chat: Omit<LinkedForChat, "knowledgeTools"> }> => {
     const { provider, cwd } = request.config;
@@ -311,16 +311,19 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       // attach projects and search them.
       const linked = await links.workspaceIds();
       // The marker is trusted only for a chat whose folder is that workspace's folder.
-      const marked = request.env?.[LINK_WORKSPACE_ENV];
-      let workspaceId = marked && (await realFolder(workspaceFolder(await workspaceById(paseo, marked)))) === (await realFolder(cwd)) ? marked : null;
-      // The first chat of a workspace that was just given projects is in that workspace.
-      const fresh = firstChats.get(await realFolder(cwd));
-      if (!workspaceId && fresh && Date.now() - fresh.at < FIRST_CHAT_MS) workspaceId = fresh.workspaceId;
-      if (fresh) firstChats.delete(await realFolder(cwd));
-      if (!workspaceId) {
-        const here = await workspacesAt(paseo, cwd);
-        if (here.length > 1) return { workspaceId: null, folderShared: true, chat: { ...chat, sharedFolder: here.some((id) => linked.includes(id)) } };
-        workspaceId = here[0] ?? null;
+      let workspaceId = (request as typeof request & { workspaceId?: string | null }).workspaceId;
+      if (workspaceId === undefined) {
+        const marked = request.env?.[LINK_WORKSPACE_ENV];
+        workspaceId = marked && (await realFolder(workspaceFolder(await workspaceById(paseo, marked)))) === (await realFolder(cwd)) ? marked : null;
+        // The first chat of a workspace that was just given projects is in that workspace.
+        const fresh = firstChats.get(await realFolder(cwd));
+        if (!workspaceId && fresh && Date.now() - fresh.at < FIRST_CHAT_MS) workspaceId = fresh.workspaceId;
+        if (fresh) firstChats.delete(await realFolder(cwd));
+        if (!workspaceId) {
+          const here = await workspacesAt(paseo, cwd);
+          if (here.length > 1) return { workspaceId: null, folderShared: true, chat: { ...chat, sharedFolder: here.some((id) => linked.includes(id)) } };
+          workspaceId = here[0] ?? null;
+        }
       }
       // Each link is checked again as it is used: a folder replaced by a symlink, moved, or deleted
       // since it was linked, or a worktree's folder not attached as its workspace, is left out.
@@ -624,10 +627,12 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   });
 
   // After each turn, the chat's running summary is brought up to date once it has been quiet.
-  server.on("agent.turn_ended", async ({ agent }, { paseo }) => {
-    // A Contextualise worker's own turn never starts a timer.
-    if (isWorkerCwd(await deps.resolveRoot(), agent.cwd)) return;
-    await summaries.turnEnded(remember(paseo), { id: agent.id, provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId }).catch((error: unknown) => console.error(`[contextualise] could not schedule the summary of chat ${agent.id}: ${String(error)}`));
+  server.on("agent.turn_started", ({ agent, turnId }) => {
+    summaries.turnStarted(agent.id, turnId);
+    generator.turnStarted(agent.id, turnId);
+  });
+  server.on("agent.turn_ended", async ({ agent, turnId }, { paseo }) => {
+    await summaries.turnEnded(remember(paseo), { id: agent.id, provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId }, turnId).catch((error: unknown) => console.error(`[contextualise] could not schedule the summary of chat ${agent.id}: ${String(error)}`));
   });
   // An archived chat's summary is deleted; unarchived, it is summarised again from its first message.
   server.on("agent.archived", async ({ agent }) => {
@@ -655,7 +660,8 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       .catch((error: unknown) => console.error(`[contextualise] could not add the /history row to agent ${agentId}: ${String(error)}`));
     return { title: action === "status" ? "Reading this chat's history" : `Chat history tools turned ${action} for this chat`, lines: [] };
   });
-  server.on("agent.turn_ended", async ({ agent, outcome }, { paseo }) => {
+  server.on("agent.turn_ended", async ({ agent, outcome, turnId }, { paseo }) => {
+    const idle = generator.turnEnded(agent.id, turnId);
     remember(paseo);
     try {
       if (!(await deps.settings()).knowledgeEnabled) return;
@@ -670,7 +676,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       await base.recordTask(repo, { ...previous, ...task, citations: task.files.map((path) => ({ path, blob: blobs.get(path) ?? "missing" })) });
       // Workspaces that have this chat's workspace attached get the repositories it now works in.
       if (agent.workspaceId) await refreshAttached(paseo, agent.workspaceId).catch((error: unknown) => console.error(`[contextualise] could not update what workspace ${agent.workspaceId} brings where it is attached: ${String(error)}`));
-      await generator.schedule(paseo, repo, agent);
+      await generator.schedule(paseo, repo, agent, idle);
     } catch (error) {
       console.error(`[contextualise] could not record the task of agent ${agent.id}: ${String(error)}`);
     }
@@ -853,15 +859,17 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     summarisable: async (paseo, chat) => {
       const ref = paseo.agents.ref(chat.id);
       await ref.refresh();
-      const current = ref.current() as { archivedAt?: string | null; internal?: boolean } | null;
-      if (!current || current.archivedAt) return false;
+      const current = ref.current() as { archivedAt?: string | null; internal?: boolean; status?: string } | null;
+      if (!current || current.archivedAt || current.status === "running" || current.status === "initializing") return false;
       return isUserChat(await deps.resolveRoot(), { ...chat, internal: current.internal }, await backgroundWorkspaces(paseo)) && !(await chatHistory.off.isOff(chat.id));
     },
     timeline: timelineOf,
-    write: async (paseo, chat, prompt) => {
+    write: async (paseo, chat, prompt, admitted) => {
       const values = await deps.settings();
       const provider = providerFor(values.workspaceSummaryProvider, chat.provider);
-      return runWorker(paseo, await deps.resolveRoot(), { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title: `contextualise: summarise chat ${chat.id}`, prompt, timeoutMs: SUMMARY_WORKER_MS, outputSchema: SUMMARY_OUTPUT_SCHEMA as unknown as Record<string, unknown>, notify: values.notifyBackgroundWork, kind: "text" }, () => undefined);
+      const root = await deps.resolveRoot();
+      if (!admitted()) throw new Error(`Chat ${chat.id} became active before its summary worker started`);
+      return runWorker(paseo, root, { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title: `contextualise: summarise chat ${chat.id}`, prompt, timeoutMs: SUMMARY_WORKER_MS, outputSchema: SUMMARY_OUTPUT_SCHEMA as unknown as Record<string, unknown>, notify: values.notifyBackgroundWork, kind: "text", admitted }, () => undefined);
     },
   });
   // The section for a new chat in workspace W: every other chat of W that is M's own and not archived,

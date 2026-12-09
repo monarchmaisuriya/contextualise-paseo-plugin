@@ -3,7 +3,7 @@ import { shortTimeAgo } from "../shared/time";
 import type { TimelineFetch } from "./chat-history";
 import { DUE_AFTER_MS, STUCK_RETRY_MS, type SummaryEntry, type SummaryStore, summarizeChat, summaryText } from "./chat-summaries";
 import type { DailyRuns, RunQueue } from "./knowledge/background-runs";
-import { QuietTimers } from "./knowledge/background-runs";
+import { QuietActivity, QuietTimers } from "./knowledge/background-runs";
 import type { PaseoApi } from "./paseo-types";
 import { redactSecrets } from "./secrets";
 
@@ -29,7 +29,7 @@ export interface WorkspaceSummariesDeps {
   summarisable: (paseo: PaseoApi, chat: SummarisedChat) => Promise<boolean>;
   timeline: (paseo: PaseoApi, chatId: string) => TimelineFetch;
   // One model run for this chat, answering in the summary's shape.
-  write: (paseo: PaseoApi, chat: SummarisedChat, prompt: string) => Promise<string>;
+  write: (paseo: PaseoApi, chat: SummarisedChat, prompt: string, admitted: () => boolean) => Promise<string>;
   now?: () => Date;
 }
 
@@ -37,8 +37,9 @@ const CAP_RESET = "cap-reset";
 
 export class WorkspaceSummaries {
   private readonly timers = new QuietTimers();
-  // Chats queued and not started yet: a chat is in the queue at most once.
-  private readonly pending = new Set<string>();
+  private readonly activity = new QuietActivity();
+  // Only the latest valid admission owns a chat's pending update.
+  private readonly pending = new Map<string, () => boolean>();
   // Chats stopped by today's cap, run again once the day changes.
   private readonly capped = new Map<string, { paseo: PaseoApi; chat: SummarisedChat }>();
   private readonly now: () => Date;
@@ -49,32 +50,45 @@ export class WorkspaceSummaries {
 
   // After each turn: summarise the chat once it has been quiet for the set minutes. A new turn
   // restarts the wait. Whether the chat is M's own is asked when the run starts.
-  async turnEnded(paseo: PaseoApi, chat: SummarisedChat): Promise<void> {
+  turnStarted(chatId: string, turnId?: string | null): void {
+    this.activity.start(chatId, turnId);
+    this.timers.clear(chatId);
+    this.capped.delete(chatId);
+  }
+
+  async turnEnded(paseo: PaseoApi, chat: SummarisedChat, turnId?: string | null): Promise<void> {
+    const idle = this.activity.end(chat.id, turnId);
     const values = await this.deps.settings();
-    if (!values.workspaceSummaries) return;
+    if (!values.workspaceSummaries || !idle()) return;
     this.timers.set(chat.id, values.workspaceSummaryQuietMinutes * 60_000, () => this.enqueue(paseo, chat));
   }
 
   // Queues one chat's update, unless it is already queued. The store's count for the chat is taken now,
   // so a chat forgotten while it waits is never written back.
   enqueue(paseo: PaseoApi, chat: SummarisedChat): void {
-    if (this.pending.has(chat.id)) return;
-    this.pending.add(chat.id);
+    const idle = this.activity.idle(chat.id);
+    if (!idle()) return;
+    if (this.pending.get(chat.id)?.()) return;
+    this.pending.set(chat.id, idle);
     const generation = this.deps.store.generation(chat.id);
-    const on = async () => (await this.deps.settings()).workspaceSummaries;
+    const on = async () => (await this.deps.settings()).workspaceSummaries && idle();
     void this.deps.queue
       .run(async () => {
+        if (this.pending.get(chat.id) !== idle) return;
         this.pending.delete(chat.id);
-        if (!(await on()) || !(await this.deps.summarisable(paseo, chat))) return;
+        if (!(await on()) || !(await this.deps.summarisable(paseo, chat)) || !idle()) return;
         // At the cap, nothing is read: the chat waits for the next day.
-        if (!(await this.deps.daily.available())) return this.afterCap(paseo, chat);
+        if (!(await this.deps.daily.available())) {
+          if (idle()) this.afterCap(paseo, chat);
+          return;
+        }
         // Turning the setting off stops a run between pieces.
-        const takeRun = async () => (await on()) && this.deps.daily.take();
-        const outcome = await summarizeChat(chat.id, this.deps.timeline(paseo, chat.id), { store: this.deps.store, takeRun, write: (prompt) => this.deps.write(paseo, chat, prompt), now: this.now }, generation);
+        const takeRun = async () => (await on()) && (await this.deps.daily.take()) && idle();
+        const outcome = await summarizeChat(chat.id, this.deps.timeline(paseo, chat.id), { store: this.deps.store, takeRun, write: (prompt) => this.deps.write(paseo, chat, prompt, idle), now: this.now }, generation);
         if (outcome === "capped" && (await on())) this.afterCap(paseo, chat);
         // Too little new text for a run yet: look again once the update is due, so a chat that stays quiet
         // is still brought up to date. A new turn before then restarts this wait.
-        if (outcome === "waiting") this.timers.set(chat.id, DUE_AFTER_MS, () => this.enqueue(paseo, chat));
+        if (outcome === "waiting" && idle()) this.timers.set(chat.id, DUE_AFTER_MS, () => this.enqueue(paseo, chat));
       })
       .catch((error: unknown) => console.error(`[contextualise] could not summarise chat ${chat.id}: ${String(error)}`));
   }
@@ -93,6 +107,7 @@ export class WorkspaceSummaries {
 
   // Stops summarising a chat and deletes its summary: it was archived, or M turned its history off.
   async forget(chatId: string): Promise<void> {
+    this.activity.invalidate(chatId);
     this.timers.clear(chatId);
     this.pending.delete(chatId);
     this.capped.delete(chatId);
@@ -100,6 +115,7 @@ export class WorkspaceSummaries {
   }
 
   stop(): void {
+    this.activity.stop();
     this.timers.stop();
   }
 

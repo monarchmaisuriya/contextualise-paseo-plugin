@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChatHistory, type TimelineFetch, type TimelinePage, historyRow, loadHistory, readHistory, browseHistory, searchHistory, ANSWER_MAX_BYTES } from "./chat-history";
 
 type Item = Record<string, unknown>;
@@ -65,6 +65,33 @@ describe("historyRow", () => {
 });
 
 describe("ChatHistory", () => {
+  it("consumes retirement-only pages and advances through empty entries to the next cursor", async () => {
+    const original = await fakeTimeline([user("keep"), assistant("retired")]).fetch({ direction: "tail", limit: 200 });
+    const fetch = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce({
+      ...original, entries: [], retirements: [{ seq: 3, retireFromSeq: 2 }], hasNewer: true, endCursor: { epoch: "e1", seq: 3 },
+    }).mockResolvedValueOnce({ ...original, entries: [], hasNewer: false, endCursor: { epoch: "e1", seq: 4 } })
+      .mockResolvedValueOnce({ ...original, entries: [], hasNewer: false, endCursor: { epoch: "e1", seq: 4 } });
+    const history = new ChatHistory();
+    await history.rows("a1", fetch);
+    expect((await history.rows("a1", fetch)).rows.map((row) => row.id)).toEqual(["1@e1"]);
+    expect(fetch.mock.calls[2][0].cursor).toEqual({ epoch: "e1", seq: 3 });
+    await history.rows("a1", fetch);
+    expect(fetch.mock.calls[3][0].cursor).toEqual({ epoch: "e1", seq: 4 });
+  });
+
+  it("retires only historical anchors in range and preserves rows appended after the retirement", async () => {
+    const original = await fakeTimeline([user("keep"), assistant("retired"), user("also retired")]).fetch({ direction: "tail", limit: 200 });
+    const fetch = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce({
+      ...original,
+      entries: [{ item: user("replacement"), timestamp: "t", seqStart: 5, seqEnd: 5 }],
+      retirements: [{ seq: 4, retireFromSeq: 2 }],
+      endCursor: { epoch: "e1", seq: 5 },
+    });
+    const history = new ChatHistory();
+    await history.rows("a1", fetch);
+    expect((await history.rows("a1", fetch)).rows.map((row) => row.id)).toEqual(["1@e1", "5@e1"]);
+  });
+
   it("reads the whole timeline once, then only rows after the last one read", async () => {
     const { state, fetch, push } = fakeTimeline([user("start"), ...Array.from({ length: 450 }, (_, n) => assistant(`step ${n}`))]);
     const history = new ChatHistory();

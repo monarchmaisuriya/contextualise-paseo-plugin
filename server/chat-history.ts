@@ -58,6 +58,7 @@ export interface TimelinePage {
   epoch: string;
   reset: boolean;
   entries: { item: unknown; timestamp: string; seqStart: number; seqEnd?: number }[];
+  retirements?: { seq: number; retireFromSeq: number }[];
   hasOlder: boolean;
   hasNewer: boolean;
   startCursor: TimelineCursor | null;
@@ -225,6 +226,9 @@ export class ChatHistory {
           indexed = await this.full(fetch, limit);
           reloaded = true;
           break;
+        }
+        for (const retirement of page.retirements ?? []) {
+          for (const key of known.rows.keys()) if (key >= retirement.retireFromSeq && key < retirement.seq) known.rows.delete(key);
         }
         this.merge(known, page.entries);
         if (page.endCursor) cursor = page.endCursor;

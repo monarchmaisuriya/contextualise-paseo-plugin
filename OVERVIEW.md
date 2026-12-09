@@ -8,6 +8,8 @@ Each new agent in a project, a git repository or a folder outside git (keyed the
 
 "Add past conversations" fills the task log from existing agents without a model. Generated knowledge, off until turned on, has locked-down background agents write a title and summary for each finished session and a short project brief; settings choose the map's parts, languages, globs, limits, and generation limits, and each project can be turned off or have entries pinned to its map.
 
+Quiet-period generation is invalidated when a new turn starts and checked again before helper creation. The daemon auto-archives single-turn helpers after their terminal turn. Immediate cancellation of unfinished helpers during plugin unload is not guaranteed.
+
 Desktop and phone share Overview, Files and History tabs, without an internal sidebar. Overview shows a short description and up to three starting points. Files groups documents and code, with an area map available on request. History includes conversations and optional project activity. The project-title chooser and menu keep advanced tools, project facts, agent-context preview and maintenance out of the everyday page.
 
 Contextualise never stores what agents learn while working (decisions, pitfalls, preferences): that is Memorise's job. With Memorise 0.10 or later running, search results show the Memorise memories about the same file, and when a function a memory is about is renamed or removed, or an ADR it cites is superseded, Contextualise suggests a fix that waits for you in Memorise. Without Memorise, Settings > Contextualise shows one line on what installing it would add.
