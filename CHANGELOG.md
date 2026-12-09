@@ -2,6 +2,11 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## 0.40.0 - 2026-12-09
+
+- Explain prepared-context source, freshness, verified project scope and omissions in the existing preview and retrieval diagnostics.
+- Add a metadata-only Copy receipt action with preparation/index timestamps and explicit unknown receiving workspace. Receipt text excludes document content, omission names and attachment grants; preparation is never presented as model delivery.
+
 ## 0.39.4 - 2026-12-09
 
 - Require Paseo 0.20.2 or later on the daemon and app, and pin the development SDK to 0.20.2. Stored knowledge and access behavior are unchanged.

@@ -11,7 +11,7 @@ Requires Paseo 0.20.2 or newer.
 ## Install
 
 ```bash
-paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.39.4
+paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.40.0
 ```
 
 ## Tags
@@ -62,6 +62,8 @@ Fetched items can be refreshed automatically (Advanced, off by default): every 1
 Open **Project knowledge > ⋮ > Prepare context** to prepare an **Overview**, **Selected entries** (up to 20), or **Full project**. The preview reports exact JavaScript character units and UTF-8 bytes, approximate tokens (characters divided by four), freshness, and omitted entries. Grants and framing count toward the final 60,000-character project attachment limit. A document that does not fit is omitted whole; bounded descriptions and area lines may be explicitly shortened. Full-project document eligibility and ordering are unchanged. Attach > Project also offers the shorter Overview beside the existing full-project choice.
 
 **Copy prepared context** copies exactly the previewed text. It does not prove a model received it or attach a folder by itself. **Prepared**, **Configured**, and **Returned** describe plugin-side operations, not provider acknowledgements or bills.
+
+The prepared attachment explains its source, freshness and omissions. Project key/path and preparation/index timestamps appear only when supplied by the preparation handler; older responses show unknown. The index timestamp is not a source modification time, and preparation does not identify a receiving workspace. **Copy receipt** copies metadata and explanations with the receipt-generation timestamp, without document text, omission names or attachment grants. It does not prepare again, record diagnostics or confirm delivery. The copied receipt includes the displayed project path when known, so review it before sharing.
 
 **Start recording**, under **⋮ > Diagnostics**, explicitly enables temporary diagnostics on the selected host, shared by connected clients. Recording defaults off after restart. Diagnostics shows retained retrieval calls, estimated sizes, errors, empty results, repeated equivalent results and handler durations. Repeated reads can be necessary after compaction. Invalid calls rejected before a handler may not appear. Use **All host activity** for attachments and history results without a project association.
 
