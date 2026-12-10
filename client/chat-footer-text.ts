@@ -1,21 +1,28 @@
 import type { ChatContext } from "../shared/context";
 import { plural } from "./plural";
 
-const KNOWLEDGE_TEXT = { given: "project knowledge", updating: "project knowledge (index was updating)", unavailable: "project knowledge unavailable" } as const;
-
-// The footer's one line: what this chat got from Contextualise when it was created.
-export function chatContextLine(context: ChatContext): string {
-  const parts = [
-    ...(context.folders.length > 0 ? [`${plural(context.folders.length, "attached folder")}`] : []),
-    ...(context.leftOut > 0 ? [`${context.leftOut} left out (limit reached)`] : []),
-    ...(context.knowledge ? [KNOWLEDGE_TEXT[context.knowledge]] : []),
+// What this chat is missing from what Contextualise meant to give it when it was created: attached folders left out past
+// the limit, project knowledge whose index was still being built, or knowledge that could not be given. These are the
+// only things the footer says. Knowledge given and folders attached are the normal case (the Attach pill already
+// lists the folders), so a chat that got everything gets no footer. Empty when nothing is missing.
+export function chatContextGaps(context: ChatContext): string[] {
+  return [
+    ...(context.leftOut > 0 ? [`${plural(context.leftOut, "attached folder")} left out (limit reached)`] : []),
+    ...(context.knowledge === "updating" ? ["project knowledge may be stale: its index was still updating"] : []),
+    ...(context.knowledge === "unavailable" ? ["project knowledge unavailable"] : []),
   ];
-  return `Context: ${parts.join(" · ")}`;
 }
 
-// Where a tap goes: the project's knowledge screen when the chat got its project's knowledge, else
-// nowhere, and the footer lists the folders in place.
+// The footer's one line: what this chat is missing; null when it is missing nothing.
+export function chatContextLine(context: ChatContext): string | null {
+  const gaps = chatContextGaps(context);
+  return gaps.length > 0 ? `Context: ${gaps.join(" · ")}` : null;
+}
+
+// Where a tap goes. When folders were left out, nowhere: the footer lists the folders the chat did get, in place. Else
+// the project's knowledge screen, where a stale index can be checked; nowhere when the chat has no project.
 export function chatContextScreen(context: ChatContext): { screenId: string; params: Record<string, string> } | null {
+  if (context.leftOut > 0) return null;
   return context.repoKey && context.knowledge !== "unavailable" ? { screenId: "knowledge", params: { repoKey: context.repoKey } } : null;
 }
 

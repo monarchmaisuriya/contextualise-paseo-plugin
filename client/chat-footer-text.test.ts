@@ -3,16 +3,20 @@ import { chatContextLine, chatContextScreen, contextFooterShown, FOOTER_INSET } 
 
 const context = { version: 1 as const, folders: ["api", "web"], leftOut: 0, knowledge: null, repoKey: null };
 
-test("one line says what the chat got: folders, how many were left out, and its project's knowledge", () => {
-  expect(chatContextLine(context)).toBe("Context: 2 attached folders");
-  expect(chatContextLine({ ...context, folders: ["api"], leftOut: 3, knowledge: "updating" })).toBe("Context: 1 attached folder · 3 left out (limit reached) · project knowledge (index was updating)");
-  expect(chatContextLine({ ...context, folders: [], knowledge: "given" })).toBe("Context: project knowledge");
+test("the line names only what the chat is missing, and is absent when it got everything", () => {
+  expect(chatContextLine({ ...context, knowledge: "given", repoKey: "r" })).toBeNull();
+  expect(chatContextLine(context)).toBeNull();
+  expect(chatContextLine({ ...context, folders: ["api"], leftOut: 3, knowledge: "given" })).toBe("Context: 3 attached folders left out (limit reached)");
+  expect(chatContextLine({ ...context, leftOut: 1, knowledge: "updating" })).toBe("Context: 1 attached folder left out (limit reached) · project knowledge may be stale: its index was still updating");
+  expect(chatContextLine({ ...context, folders: [], knowledge: "unavailable" })).toBe("Context: project knowledge unavailable");
 });
 
 test("a tap opens the project's knowledge only when the chat got it", () => {
   expect(chatContextScreen({ ...context, knowledge: "given", repoKey: "github.com/acme/api" })).toEqual({ screenId: "knowledge", params: { repoKey: "github.com/acme/api" } });
   expect(chatContextScreen({ ...context, knowledge: "unavailable", repoKey: "github.com/acme/api" })).toBeNull();
   expect(chatContextScreen(context)).toBeNull();
+  // Folders left out: the tap lists the folders the chat did get instead.
+  expect(chatContextScreen({ ...context, leftOut: 2, knowledge: "given", repoKey: "github.com/acme/api" })).toBeNull();
 });
 
 test("the line waits for the chat's turn to finish and stays hidden once dismissed", () => {
