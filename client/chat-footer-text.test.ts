@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { chatContextLine, chatContextScreen } from "./chat-footer-text";
+import { chatContextLine, chatContextScreen, contextFooterShown } from "./chat-footer-text";
 
 const context = { version: 1 as const, folders: ["api", "web"], leftOut: 0, knowledge: null, repoKey: null };
 
@@ -13,4 +13,12 @@ test("a tap opens the project's knowledge only when the chat got it", () => {
   expect(chatContextScreen({ ...context, knowledge: "given", repoKey: "github.com/acme/api" })).toEqual({ screenId: "knowledge", params: { repoKey: "github.com/acme/api" } });
   expect(chatContextScreen({ ...context, knowledge: "unavailable", repoKey: "github.com/acme/api" })).toBeNull();
   expect(chatContextScreen(context)).toBeNull();
+});
+
+test("the line waits for the chat's turn to finish and stays hidden once dismissed", () => {
+  expect(contextFooterShown({ status: "idle", dismissed: false })).toBe(true);
+  expect(contextFooterShown({ status: "running", dismissed: false })).toBe(false);
+  expect(contextFooterShown({ status: "initializing", dismissed: false })).toBe(false);
+  expect(contextFooterShown({ status: null, dismissed: false })).toBe(false);
+  expect(contextFooterShown({ status: "idle", dismissed: true })).toBe(false);
 });

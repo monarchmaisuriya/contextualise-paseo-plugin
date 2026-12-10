@@ -2,6 +2,11 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.41.1] - 2026-12-10
+
+- The context footer was cramped against the last step row. It now waits until the chat's turn finishes, sits on its own step-style line, and can be dismissed for that chat in every app.
+- Chat footer lines now share one layout with Paseo's own step rows: space above, so they never run into the row before them, the same left inset, an icon, muted text and no card.
+
 ## [0.41.0] - 2026-12-10
 - On Paseo 0.20.3 apps, a line at the end of each chat says what Contextualise gave it when it was created: how many attached folders, how many were left out past the 10-folder limit, and whether it got project knowledge (and whether the index was updating). Tap it to open that project's knowledge, or to list the folders. Older apps show nothing new; the Attached pill is unchanged.
 - Tool approvals read Paseo 0.20.3's own server and tool names when Paseo sends them, and fall back to reading the tool name on Paseo 0.20.2.

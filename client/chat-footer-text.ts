@@ -18,3 +18,11 @@ export function chatContextLine(context: ChatContext): string {
 export function chatContextScreen(context: ChatContext): { screenId: string; params: Record<string, string> } | null {
   return context.repoKey && context.knowledge !== "unavailable" ? { screenId: "knowledge", params: { repoKey: context.repoKey } } : null;
 }
+
+// Agent metadata key set when the user hides the footer in that chat, so it stays hidden in every app.
+export const CONTEXT_FOOTER_DISMISSED_KEY = "contextualise.footerDismissed";
+
+// The footer waits for the chat's turn to finish, so it never sits inside a live reply, and stays hidden once dismissed.
+export function contextFooterShown(chat: { status: string | null; dismissed: boolean }): boolean {
+  return !chat.dismissed && chat.status !== null && chat.status !== "running" && chat.status !== "initializing";
+}
