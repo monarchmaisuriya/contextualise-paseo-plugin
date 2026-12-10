@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { chatContextLine, chatContextScreen, contextFooterShown } from "./chat-footer-text";
+import { chatContextLine, chatContextScreen, contextFooterShown, FOOTER_INSET } from "./chat-footer-text";
 
 const context = { version: 1 as const, folders: ["api", "web"], leftOut: 0, knowledge: null, repoKey: null };
 
@@ -21,4 +21,8 @@ test("the line waits for the chat's turn to finish and stays hidden once dismiss
   expect(contextFooterShown({ status: "initializing", dismissed: false })).toBe(false);
   expect(contextFooterShown({ status: null, dismissed: false })).toBe(false);
   expect(contextFooterShown({ status: "idle", dismissed: true })).toBe(false);
+});
+
+test("the box sits 24 px below the last row and 8 px in from the chat column", () => {
+  expect(FOOTER_INSET).toEqual({ marginTop: 24, paddingHorizontal: 8 });
 });
