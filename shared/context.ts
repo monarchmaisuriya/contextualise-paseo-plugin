@@ -55,3 +55,16 @@ export const taskRelationsRpc = defineRpc({
   name: "knowledge.task-relations", input: z.object({ repoKey: z.string().min(1), id: z.string().min(1) }),
   output: z.object({ parent: z.object({ id: z.string(), title: z.string() }).nullable(), children: z.array(z.object({ id: z.string().nullable(), title: z.string(), status: z.enum(["running", "completed", "failed", "canceled"]), native: z.boolean() })).max(100), truncated: z.boolean() }),
 });
+
+// What a chat was given when it was created, saved on the agent's metadata under this key: the
+// attached folders it got, those left out past the per-chat limit, and the project knowledge it got.
+export const CHAT_CONTEXT_KEY = "contextualise.context";
+export const chatContextSchema = z.object({
+  version: z.literal(1),
+  folders: z.array(z.string()).max(50),
+  leftOut: z.number().int().min(0),
+  knowledge: z.enum(["given", "updating", "unavailable"]).nullable(),
+  repoKey: z.string().nullable(),
+});
+export type ChatContext = z.infer<typeof chatContextSchema>;
+export const chatContextRpc = defineRpc({ name: "context.chat", input: z.object({ agentId: z.string().min(1) }), output: chatContextSchema.nullable() });

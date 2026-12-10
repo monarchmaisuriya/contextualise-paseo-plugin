@@ -39,12 +39,16 @@ export interface ToolRequest {
   name: string;
   description?: string;
   metadata?: Record<string, unknown>;
+  // Paseo 0.20.3 and later name an MCP tool's server and tool apart.
+  mcp?: { server: string; tool: string };
 }
 
-// Claude names a tool mcp__<server>__<tool>; its own tool search only loads tool definitions.
-// Codex asks with a "CodexMcpElicitation" naming the server in metadata and the tool in the
-// description (checked live). Anything else a worker asks for is not an allowed read.
+// Paseo's own server and tool names come first. Without them (Paseo 0.20.2): Claude names a tool
+// mcp__<server>__<tool>; its own tool search only loads tool definitions. Codex asks with a
+// "CodexMcpElicitation" naming the server in metadata and the tool in the description (checked
+// live). Anything else a worker asks for is not an allowed read.
 export function requestedTool(provider: FetchProvider, request: ToolRequest): { server: string; tool: string } | "tool-search" | null {
+  if (request.mcp) return { server: request.mcp.server, tool: request.mcp.tool };
   if (provider === "claude") {
     if (request.name === "ToolSearch") return "tool-search";
     const match = /^mcp__(.+?)__(.+)$/.exec(request.name);

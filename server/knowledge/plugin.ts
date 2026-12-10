@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { PluginRpcContract } from "@getpaseo/plugin";
-import type { PluginBeforeRequests, PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginHookRequests, PluginServerContext } from "@getpaseo/plugin/server";
 import { type SnapshotSettings, splitGlobs, type TagSummary } from "../../shared/contracts";
 import { areaRpc, browseKnowledgeRpc, fileEntriesRpc, knowledgeFilesRpc, knowledgeIntroRpc, describeProjectRpc, explainAreaRpc, fileConnectionsRpc, generateKnowledgeRpc, KIND_LABELS, knowledgeAgentsNowRpc, knowledgeChangesRpc, knowledgeOverviewRpc, knowledgePulseRpc, knowledgeUsageRpc, projectForWorkspaceRpc, listProjectsRpc, listTasksRpc, memoriseStatusRpc, pinEntryRpc, projectFactsRpc, readKnowledgeRpc, reindexRpc, searchKnowledgeAttachmentsRpc, searchKnowledgeRpc, setProjectEnabledRpc } from "../../shared/knowledge";
 import { addLinkRpc, LINK_WORKSPACE_ENV, newLinkedChatRpc, attachedFilesAvailableRpc, removeLinkRpc, searchAttachedFilesRpc, searchWorkspacesRpc, WORKSPACE_ATTACH_TOOL, WORKSPACE_GRANT_LABEL, workspaceFilesRpc, workspaceLinkCountRpc, type WorkspaceLinksPayload, workspaceLinksRpc } from "../../shared/linked-projects";
@@ -16,6 +16,7 @@ import { loadTokenSecret, TokenAuthority, UPDATES_GRANT_KINDS, type UpdatesGrant
 import { type AttachedFolder, FolderListings, findAttachedFiles, searchAttachedFiles } from "./attached-files";
 import { KnowledgeBase } from "./base";
 import { currentBlobs } from "./indexer";
+import { FirstChats } from "./first-chats";
 import { type ProjectRoot, projectRoot } from "./git";
 import { CONVERSATION_TOOL, type ConversationReader, KNOWLEDGE_OFF, KNOWLEDGE_SERVER, KNOWLEDGE_TOOLS, KnowledgeMcp, knowledgeServerEntry } from "./mcp";
 import { Generator, providerFor } from "./generate";
@@ -26,7 +27,7 @@ import { overviewFor, withoutMarkers } from "./overview";
 import { projectPack } from "./pack";
 import { prepareContext } from "./prepare";
 import { receipt, type ContextActivity } from "../context-activity";
-import { contextToolSchema, prepareContextRpc, taskRelationsRpc } from "../../shared/context";
+import { CHAT_CONTEXT_KEY, type ChatContext, chatContextRpc, chatContextSchema, contextToolSchema, prepareContextRpc, taskRelationsRpc } from "../../shared/context";
 import { emptyResult, isEmptyResult } from "../retrieval-outcome";
 import { type LiveAgent, needsYou } from "../agent-state";
 import { waitingAgents } from "./pulse";
@@ -177,14 +178,22 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   const prefs = new ProjectPrefsStore(async () => join(await deps.resolveRoot(), "knowledge"));
   const usage = new UsageLog(async () => join(await deps.resolveRoot(), "knowledge"));
   const links = new WorkspaceLinks(async () => join(await deps.resolveRoot(), "knowledge"));
-  // Chat history: each chat's own timeline, searchable word for word by the history tools.
-  const historyOn = async () => {
+  // Off means off: settings that cannot be read count as off for every switch. The cause is logged
+  // once until the settings read again, so a broken settings file is seen in the log without flooding it.
+  let unreadable: string | null = null;
+  const switchOn = async (key: "historyTools" | "knowledgeEnabled" | "knowledgeAutoApproveTools") => {
     try {
-      return (await deps.settings()).historyTools;
-    } catch {
+      const values = await deps.settings();
+      unreadable = null;
+      return values[key];
+    } catch (error) {
+      if (unreadable !== String(error)) console.error(`[contextualise] settings could not be read, so knowledge, chat history, and tool approval count as off: ${String(error)}`);
+      unreadable = String(error);
       return false;
     }
   };
+  // Chat history: each chat's own timeline, searchable word for word by the history tools.
+  const historyOn = () => switchOn("historyTools");
   const chatHistory = { history: new ChatHistory(), off: new HistoryOff(async () => join(await deps.resolveRoot(), "knowledge", "history-off.json")), enabled: historyOn };
   const noted = new NotedCompactions(async () => join(await deps.resolveRoot(), "knowledge", "history-noted.json"));
   // One queue for every background model run, so a task summary and a chat summary never run at once.
@@ -192,15 +201,8 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   const generator = new Generator({ base, prefs, root: deps.resolveRoot, settings: deps.settings, runWorker, readTimeline, runs });
   const service = new KnowledgeService(base, async () => ((await memoriseAvailable()) ? (repoKey, path) => link.related(repoKey, path) : null));
 
-  // Off means off: nothing is read, indexed, recorded, or offered. Settings that cannot be read count
-  // as off.
-  const knowledgeOn = async () => {
-    try {
-      return (await deps.settings()).knowledgeEnabled;
-    } catch {
-      return false;
-    }
-  };
+  // Off means off: nothing is read, indexed, recorded, or offered.
+  const knowledgeOn = () => switchOn("knowledgeEnabled");
 
   // Every knowledge RPC but the Memorise check (Settings asks it) fails while knowledge is off, so
   // no screen can read or re-index a project then.
@@ -232,9 +234,11 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     for await (const workspace of allWorkspaces(paseo)) if ((await realFolder(workspaceFolder(workspace))) === real) found.push(workspace.id);
     return found;
   };
+  // Paseo finds it by id, background ones included (client findWorkspace).
   const workspaceById = async (paseo: PaseoApi, workspaceId: string) => {
-    for await (const workspace of allWorkspaces(paseo)) if (workspace.id === workspaceId) return workspace;
-    throw new Error(`Paseo has no workspace ${workspaceId}`);
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (!workspace) throw new Error(`Paseo has no workspace ${workspaceId}`);
+    return workspace;
   };
   // What still counts of each workspace's attachments: its folder links, each with the name it is
   // shown by (an attached worktree by its project and title, a folder by its own name), and its
@@ -303,7 +307,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   // workspace at the chat's folder then; when several share the folder, none is chosen.
   // `folderShared`: several workspaces share the
   // chat's folder, so none could be chosen. `failed`: the lookup itself failed, with why.
-  const linkedFor = async (paseo: PaseoApi, request: PluginBeforeRequests["agent.create"]): Promise<{ workspaceId: string | null; folderShared?: boolean; failed?: string; chat: Omit<LinkedForChat, "knowledgeTools"> }> => {
+  const linkedFor = async (paseo: PaseoApi, request: PluginHookRequests["agent.create.before"]): Promise<{ workspaceId: string | null; folderShared?: boolean; failed?: string; chat: Omit<LinkedForChat, "knowledgeTools"> }> => {
     const { provider, cwd } = request.config;
     const chat = { links: [], granted: false, provider, sharedFolder: false, problem: null };
     try {
@@ -316,9 +320,8 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
         const marked = request.env?.[LINK_WORKSPACE_ENV];
         workspaceId = marked && (await realFolder(workspaceFolder(await workspaceById(paseo, marked)))) === (await realFolder(cwd)) ? marked : null;
         // The first chat of a workspace that was just given projects is in that workspace.
-        const fresh = firstChats.get(await realFolder(cwd));
-        if (!workspaceId && fresh && Date.now() - fresh.at < FIRST_CHAT_MS) workspaceId = fresh.workspaceId;
-        if (fresh) firstChats.delete(await realFolder(cwd));
+        const fresh = firstChats.take(await realFolder(cwd));
+        if (!workspaceId && fresh) workspaceId = fresh;
         if (!workspaceId) {
           const here = await workspacesAt(paseo, cwd);
           if (here.length > 1) return { workspaceId: null, folderShared: true, chat: { ...chat, sharedFolder: here.some((id) => linked.includes(id)) } };
@@ -356,7 +359,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   // Adds the linked folders to the chat's provider options and says so in the prompt. Claude also
   // reads each linked folder's CLAUDE.md, as it does its own. OpenCode gets the rules only as the chat
   // starts: Paseo does not send them again on resume.
-  const withLinks = (request: PluginBeforeRequests["agent.create"], chat: Omit<LinkedForChat, "knowledgeTools">): PluginBeforeRequests["agent.create"] => {
+  const withLinks = (request: PluginHookRequests["agent.create.before"], chat: Omit<LinkedForChat, "knowledgeTools">): PluginHookRequests["agent.create.before"] => {
     const { config } = request;
     const { options, granted } = chat.links.length > 0 ? linkedProviderOptions(config.provider, config.providerOptions, chat.links.map((link) => link.path), config.modeId) : { options: null, granted: false };
     const section = linksSection({ ...chat, granted, knowledgeTools: KNOWLEDGE_SERVER in (config.mcpServers ?? {}) }, SECTION_START, SECTION_END);
@@ -405,12 +408,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   let rootsKnown: Promise<void> | null = null;
   const markRoots = (paseo: PaseoApi) => {
     rootsKnown ??= (async () => {
-      for (let cursor: string | undefined; ; ) {
-        const page = await paseo.workspaces.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } });
-        for (const workspace of page.entries) await base.markRoot(workspace.projectRootPath).catch(() => undefined);
-        if (!page.pageInfo.hasMore || !page.pageInfo.nextCursor) break;
-        cursor = page.pageInfo.nextCursor;
-      }
+      for await (const workspace of allWorkspaces(paseo, false)) await base.markRoot(workspace.projectRootPath).catch(() => undefined);
     })().catch((error: unknown) => {
       rootsKnown = null;
       console.error(`[contextualise] could not record project roots: ${String(error)}`);
@@ -419,14 +417,12 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   };
   // A new workspace whose first message carries projects from Attach > Project. Paseo shows that
   // message's attachments to workspace.create, before the workspace exists and without its id; it
-  // then saves the workspace (workspace.created) before creating its first chat. So the projects are
+  // then saves the workspace (workspace.create.after) before creating its first chat. So the projects are
   // attached by the plugin, not left to the agent, and that first chat starts with them.
   type PendingAttach = { projectId: string | null; grants: string[]; at: number } & ({ kind: "directory"; path: string } | { kind: "worktree"; slug: string });
   const pendingAttaches: PendingAttach[] = [];
   const attaching = new Set<Promise<void>>();
-  // Each workspace just given projects, by its real folder, for its first chat: right even where
-  // local workspaces share that folder.
-  const firstChats = new Map<string, { workspaceId: string; at: number }>();
+  const firstChats = new FirstChats(FIRST_CHAT_MS);
   const liveGrant = (tokens: TokenAuthority, grant: string) => {
     const granted = tokens.verifyGrant(grant, "project");
     return granted && Date.parse(granted.expires) > Date.now() ? granted : null;
@@ -441,7 +437,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     });
   // Awaits nothing, so it adds no wait to M's workspace; grants are checked once the workspace exists.
   // Never throws: a failed hook would fail the workspace.
-  server.before("workspace.create", ({ request }) => {
+  server.addHook("workspace.create.before", async ({ request }) => {
     try {
       const grants = [...new Set(rowGrants([...(request.firstAgentContext?.attachments ?? []), ...(request.agent?.attachments ?? [])]))];
       if (grants.length === 0) return;
@@ -479,14 +475,14 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
         if (!granted) continue;
         await attachProject(paseo, workspace.id, granted).catch((error: unknown) => console.error(`[contextualise] could not attach ${granted.top} to new workspace ${workspace.id}: ${String(error)}`));
       }
-      firstChats.set(folder, { workspaceId: workspace.id, at: Date.now() });
+      firstChats.add(folder, workspace.id);
     } catch (error) {
       console.error(`[contextualise] could not attach Attach > Project projects to new workspace ${workspace.id}: ${String(error)}`);
     }
   };
-  server.on("workspace.created", async ({ workspace }, { paseo }) => {
+  server.addHook("workspace.create.after", async ({ workspace }, { paseo }) => {
     remember(paseo);
-    // Started before any await, so the first chat's agent.create, which Paseo sends after this event,
+    // Started before any await, so the first chat's agent.create.before, which Paseo sends after this event,
     // finds it running and waits for it.
     const attached = attachPending(paseo, workspace);
     attaching.add(attached);
@@ -538,7 +534,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
     },
   };
   // The SDK this plugin builds against (0.13) does not declare session_open's tools; Paseo 0.14 runs them.
-  server.before("agent.session_open", async ({ request }, { paseo }) => {
+  server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     remember(paseo);
     if (isWorkerCwd(await deps.resolveRoot(), request.cwd)) return request;
     const opened = request as typeof request & { tools?: unknown[] };
@@ -555,87 +551,108 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
 
   // Adds the project map and the read tools to every new agent in a git repository. Knowledge enriches
   // an agent; it must never stop one being created, so every failure becomes one line in the section.
-  server.before("agent.create", async ({ request }, { paseo }) => {
+  server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     remember(paseo);
     if (isWorkerCwd(await deps.resolveRoot(), request.config.cwd)) return { ...request, config: { ...request.config, mcpServers: request.config.mcpServers ?? {} } };
     await Promise.all(attaching);
     const linked = await linkedFor(paseo, request);
     const [prepared, others] = await Promise.all([prepareKnowledge(paseo, request, linked.workspaceId), workspaceChatsFor(paseo, linked)]);
-    const made = await withHistory(withLinks(prepared, linked.chat));
-    return { ...made, config: { ...made.config, systemPrompt: withWorkspaceChats(made.config.systemPrompt, others) } };
+    const made = await withHistory(withLinks(prepared.request, linked.chat));
+    const given = chatContext(linked.chat, prepared.given);
+    return { ...made, ...(given ? { metadata: { ...made.metadata, [CHAT_CONTEXT_KEY]: given } } : {}), config: { ...made.config, systemPrompt: withWorkspaceChats(made.config.systemPrompt, others) } };
+  });
+  // What the chat's footer shows it was given; null when it was given nothing from Contextualise.
+  const chatContext = (chat: Omit<LinkedForChat, "knowledgeTools">, given: { knowledge: ChatContext["knowledge"]; repoKey: string | null }): ChatContext | null => {
+    const leftOut = chat.leftOut?.length ?? 0;
+    if (chat.links.length === 0 && leftOut === 0 && given.knowledge === null) return null;
+    return { version: 1, folders: chat.links.map((link) => basename(link.path)), leftOut, knowledge: given.knowledge, repoKey: given.repoKey };
+  };
+  server.handle(chatContextRpc, async ({ agentId }, { paseo }) => {
+    const value = (await remember(paseo).agents.ref(agentId).refresh())?.agent.metadata?.[CHAT_CONTEXT_KEY];
+    if (value === undefined) return null;
+    const parsed = chatContextSchema.safeParse(value);
+    if (!parsed.success) console.error(`[contextualise] chat ${agentId} has context metadata this version cannot read: ${parsed.error.message}`);
+    return parsed.success ? parsed.data : null;
   });
   // With chat history on, the note pointing the chat at the history tools. The tools are approved in
-  // agent.permission_requested, not with toolPolicy: Paseo refuses a preapproval for its own "paseo"
+  // agent.permission.before, not with toolPolicy: Paseo refuses a preapproval for its own "paseo"
   // server, which it removes from the request before checking (agent-manager validateToolPolicyServers).
-  const withHistory = async (request: PluginBeforeRequests["agent.create"]): Promise<PluginBeforeRequests["agent.create"]> => {
+  const withHistory = async (request: PluginHookRequests["agent.create.before"]): Promise<PluginHookRequests["agent.create.before"]> => {
     if (!(await historyOn())) return request;
     return { ...request, config: { ...request.config, systemPrompt: withHistoryRule(request.config.systemPrompt) } };
   };
-  const prepareKnowledge = async (paseo: PaseoApi, request: PluginBeforeRequests["agent.create"], linkedWorkspace: string | null): Promise<PluginBeforeRequests["agent.create"]> => {
+  // The request with the project's knowledge, and what was given, for the chat's footer.
+  type KnowledgeGiven = { request: PluginHookRequests["agent.create.before"]; given: { knowledge: ChatContext["knowledge"]; repoKey: string | null } };
+  const prepareKnowledge = async (paseo: PaseoApi, request: PluginHookRequests["agent.create.before"], linkedWorkspace: string | null): Promise<KnowledgeGiven> => {
     const { config } = request;
     const others = Object.fromEntries(Object.entries(config.mcpServers ?? {}).filter(([name]) => name !== KNOWLEDGE_SERVER));
     const stripped = { ...config, systemPrompt: withoutSection(config.systemPrompt), mcpServers: others };
+    const nothing = { knowledge: null, repoKey: null };
     try {
       const values = await deps.settings();
-      if (!values.knowledgeEnabled) return { ...request, config: stripped };
+      if (!values.knowledgeEnabled) return { request: { ...request, config: stripped }, given: nothing };
       await markRoots(paseo);
       const repo = await base.repoFor(config.cwd);
-      if (!repo) return { ...request, config: stripped };
+      if (!repo) return { request: { ...request, config: stripped }, given: nothing };
+      let updating = false;
       const map = await overviewFor({
         repoKey: repo.key,
         settings: values,
         prefs: await prefs.get(repo.key),
         problem: async () => (await runtime).problem,
         open: async () => {
-          const updating = (await base.refresh(repo, HOOK_WAIT_MS)) === "updating";
+          updating = (await base.refresh(repo, HOOK_WAIT_MS)) === "updating";
           // Counting is advisory: a failed count is logged and never stops the agent.
           await usage.recordGiven(repo.key).catch((error: unknown) => console.error(`[contextualise] could not count an agent given knowledge in ${repo.key}: ${String(error)}`));
           return { store: await base.open(repo), updating };
         },
         memoriseAvailable,
       });
-      if (map.state === "off") return { ...request, config: stripped };
+      if (map.state === "off") return { request: { ...request, config: stripped }, given: nothing };
       const section = map.text;
       if (section) deps.activity?.record(receipt(section, "map", "configured"), repo.key);
-      if (map.state === "unavailable") return { ...request, config: { ...stripped, systemPrompt: section ? withSection(stripped.systemPrompt, section) : stripped.systemPrompt } };
+      if (map.state === "unavailable") return { request: { ...request, config: { ...stripped, systemPrompt: section ? withSection(stripped.systemPrompt, section) : stripped.systemPrompt } }, given: { knowledge: "unavailable", repoKey: repo.key } };
       const { tokens, port } = await runtime;
       return {
-        ...request,
-        config: {
-          ...stripped,
-          systemPrompt: section ? withSection(stripped.systemPrompt, section) : stripped.systemPrompt,
-          mcpServers: { ...others, ...knowledgeServerEntry(port, tokens.mint({ repoKey: repo.key, top: repo.top, ...(linkedWorkspace ? { workspace: linkedWorkspace } : {}) })) },
+        request: {
+          ...request,
+          config: {
+            ...stripped,
+            systemPrompt: section ? withSection(stripped.systemPrompt, section) : stripped.systemPrompt,
+            mcpServers: { ...others, ...knowledgeServerEntry(port, tokens.mint({ repoKey: repo.key, top: repo.top, ...(linkedWorkspace ? { workspace: linkedWorkspace } : {}) })) },
+          },
         },
+        given: { knowledge: updating ? "updating" : "given", repoKey: repo.key },
       };
     } catch (error) {
       console.error(`[contextualise] could not prepare project knowledge for an agent in ${config.cwd}: ${String(error)}`);
-      return { ...request, config: { ...stripped, systemPrompt: withSection(stripped.systemPrompt, unavailableSection(String(error instanceof Error ? error.message : error))) } };
+      return { request: { ...request, config: { ...stripped, systemPrompt: withSection(stripped.systemPrompt, unavailableSection(String(error instanceof Error ? error.message : error))) } }, given: { knowledge: "unavailable", repoKey: null } };
     }
   };
 
   // The knowledge tools only read the agent's own repository's index, so their calls are approved:
   // each one by its exact server and tool name. Another server whose name starts the same way, or a
   // tool the knowledge server does not offer, is left to the user.
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
+  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
     const asked = requestedTool(request.name === "CodexMcpElicitation" ? "codex" : "claude", request);
     const isKnowledge = typeof asked === "object" && asked !== null && asked.server === KNOWLEDGE_SERVER && (KNOWLEDGE_TOOLS as readonly string[]).includes(asked.tool);
     // attachment_updates reads only what M attached to this chat, so it is approved like the history
     // tools: M never has to approve it each turn.
     const isHistory = typeof asked === "object" && asked !== null && (isHistoryTool(asked) || (asked.server === HISTORY_TOOL_SERVER && asked.tool === ATTACHMENT_UPDATES_TOOL)) && (await historyOn());
-    if (!(isKnowledge || isHistory) || !(await deps.settings()).knowledgeAutoApproveTools) return;
+    if (!(isKnowledge || isHistory) || !(await switchOn("knowledgeAutoApproveTools"))) return;
     await remember(paseo).agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
   });
 
   // After each turn, the chat's running summary is brought up to date once it has been quiet.
-  server.on("agent.turn_started", ({ agent, turnId }) => {
+  server.addHook("agent.turn.before", async ({ agent, turnId }) => {
     summaries.turnStarted(agent.id, turnId);
     generator.turnStarted(agent.id, turnId);
   });
-  server.on("agent.turn_ended", async ({ agent, turnId }, { paseo }) => {
+  server.addHook("agent.turn.after", async ({ agent, turnId }, { paseo }) => {
     await summaries.turnEnded(remember(paseo), { id: agent.id, provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId }, turnId).catch((error: unknown) => console.error(`[contextualise] could not schedule the summary of chat ${agent.id}: ${String(error)}`));
   });
   // An archived chat's summary is deleted; unarchived, it is summarised again from its first message.
-  server.on("agent.archived", async ({ agent }) => {
+  server.addHook("agent.archive.after", async ({ agent }) => {
     await summaries.forget(agent.id).catch((error: unknown) => console.error(`[contextualise] could not delete the summary of archived chat ${agent.id}: ${String(error)}`));
     // What an archived chat was watching is no longer needed.
     await seenStore.forget(agent.id).catch((error: unknown) => console.error(`[contextualise] could not forget the attachments of archived chat ${agent.id}: ${String(error)}`));
@@ -643,7 +660,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
 
   // Each finished turn updates the agent's task entry, from its timeline alone.
   // After each turn, a row for each compaction the chat has not had one for yet.
-  server.on("agent.turn_ended", async ({ agent }, { paseo }) => {
+  server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
     if (!(await historyOn()) || (await chatHistory.off.isOff(agent.id))) return;
     await addCompactionRows(remember(paseo), agent.id, noted).catch((error: unknown) => console.error(`[contextualise] could not note a compaction in agent ${agent.id}: ${String(error)}`));
   });
@@ -660,7 +677,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       .catch((error: unknown) => console.error(`[contextualise] could not add the /history row to agent ${agentId}: ${String(error)}`));
     return { title: action === "status" ? "Reading this chat's history" : `Chat history tools turned ${action} for this chat`, lines: [] };
   });
-  server.on("agent.turn_ended", async ({ agent, outcome, turnId }, { paseo }) => {
+  server.addHook("agent.turn.after", async ({ agent, outcome, turnId }, { paseo }) => {
     const idle = generator.turnEnded(agent.id, turnId);
     remember(paseo);
     try {

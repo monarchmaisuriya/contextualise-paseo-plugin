@@ -29,9 +29,10 @@ export function IconButton({ icon, label, onPress, styles, disabled }: { icon: s
 }
 
 // Paseo's own switch, drawn the same way: React Native's Switch takes the platform's thumb colour
-// (teal on the web and Android), which no Paseo theme uses. Off is a white thumb as in Paseo, on
-// `border`: Paseo's off track is surface3, which plugins are not given, and Paseo itself fills
-// surface3 with border for themes that plugins contribute.
+// (teal on the web and Android), which no Paseo theme uses. Off is on `border`: Paseo's off track is
+// surface3, which plugins are not given, and Paseo itself fills surface3 with border for themes that
+// plugins contribute. Paseo's white off thumb is not a plugin colour either; foregroundMuted stands
+// out from border in light and dark themes alike.
 export function Toggle({ value, onValueChange, label, styles }: { value: boolean; onValueChange(value: boolean): void; label: string; styles: Styles }) {
   return (
     <Pressable
@@ -43,7 +44,7 @@ export function Toggle({ value, onValueChange, label, styles }: { value: boolean
       aria-checked={value}
       accessibilityLabel={label}
     >
-      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: value ? styles.colors.accentForeground : "#ffffff", transform: [{ translateX: value ? 14 : 0 }] }} />
+      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: value ? styles.colors.accentForeground : styles.colors.foregroundMuted, transform: [{ translateX: value ? 14 : 0 }] }} />
     </Pressable>
   );
 }
