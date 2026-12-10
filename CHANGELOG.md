@@ -2,6 +2,10 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.41.3] - 2026-12-10
+
+- The context footer shows only when the chat is missing part of its context: attached folders left out past the 10-folder limit, project knowledge whose index was still updating, or knowledge that could not be given. A chat that got everything ("Context · project knowledge") shows no footer. Pressing it lists the folders the chat did get, or opens project knowledge.
+
 ## [0.41.2] - 2026-12-10
 
 - The context footer is drawn in the same box as the other review cards at the end of a chat: thin border, a monochrome layers icon, "Context" then muted facts, the chevron at the right end and × to hide it.
