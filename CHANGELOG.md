@@ -2,6 +2,10 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.41.2] - 2026-12-10
+
+- The context footer is drawn in the same box as the other review cards at the end of a chat: thin border, a monochrome layers icon, "Context" then muted facts, the chevron at the right end and × to hide it.
+
 ## [0.41.1] - 2026-12-10
 
 - The context footer was cramped against the last step row. It now waits until the chat's turn finishes, sits on its own step-style line, and can be dismissed for that chat in every app.

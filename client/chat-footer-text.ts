@@ -26,3 +26,8 @@ export const CONTEXT_FOOTER_DISMISSED_KEY = "contextualise.footerDismissed";
 export function contextFooterShown(chat: { status: string | null; dismissed: boolean }): boolean {
   return !chat.dismissed && chat.status !== null && chat.status !== "running" && chat.status !== "initializing";
 }
+
+// Where a chat footer box sits. Paseo gives a footer no gap and no side inset, unlike chat rows (16 px between items,
+// 8 px in from the column). 24 px above matches the 16 px gap under a Morphise step row, which pulls the next item up
+// 8 px; boxes from several plugins stack 24 px apart.
+export const FOOTER_INSET = { marginTop: 24, paddingHorizontal: 8 } as const;

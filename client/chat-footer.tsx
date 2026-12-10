@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { chatContextRpc } from "../shared/context";
-import { CONTEXT_FOOTER_DISMISSED_KEY, chatContextLine, chatContextScreen, contextFooterShown } from "./chat-footer-text";
+import { CONTEXT_FOOTER_DISMISSED_KEY, chatContextLine, chatContextScreen, contextFooterShown, FOOTER_INSET } from "./chat-footer-text";
 import { TEXT } from "./parts/rules";
 
 // One line at the end of a chat, once its turn has finished, saying what Contextualise gave it when it
@@ -32,20 +32,26 @@ export function ChatContextFooter({ agentId, theme, openScreen }: PluginChatFoot
       .setMetadata({ [CONTEXT_FOOTER_DISMISSED_KEY]: true })
       .catch((error: unknown) => console.error(`[contextualise] could not save the dismissed footer for ${agentId}: ${error instanceof Error ? error.message : String(error)}`));
   };
+  // In the same box as the other review cards at the end of a chat: thin border, a monochrome icon, "Context" then muted
+  // facts, the chevron at the right end (it opens project knowledge, or unfolds the folders), and × to hide it.
   return (
-    <View style={{ marginTop: 12, paddingLeft: 12, paddingRight: 4, gap: 2 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 32 }}>
-        <Icon name="Layers" size={16} color={muted} />
-        <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => (screen ? openScreen(screen) : setOpen(!open))} accessibilityRole="button" accessibilityLabel={screen ? `${line}. Open project knowledge` : `${line}. ${open ? "Hide" : "Show"} the folders`} hitSlop={6}>
-          <Text style={{ ...TEXT.body, color: muted }} numberOfLines={1}>
-            {line}
-          </Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Hide this context line for this chat" onPress={dismiss} hitSlop={6} style={{ padding: 4, borderRadius: 6 }}>
-          <Icon name="X" size={14} color={muted} />
-        </Pressable>
+    <View style={FOOTER_INSET}>
+      <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, padding: 12, gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }} onPress={() => (screen ? openScreen(screen) : setOpen(!open))} accessibilityRole="button" accessibilityLabel={screen ? `${line}. Open project knowledge` : `${line}. ${open ? "Hide" : "Show"} the folders`} hitSlop={6}>
+            <Icon name="Layers" size={15} color={muted} />
+            <Text style={{ ...TEXT.note, flex: 1, minWidth: 0, color: muted }} numberOfLines={1}>
+              <Text style={{ color: theme.colors.foreground }}>Context</Text>
+              {line.replace(/^Context:/, " ·")}
+            </Text>
+            <Icon name={screen || !open ? "ChevronRight" : "ChevronDown"} size={15} color={muted} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Hide this context line for this chat" onPress={dismiss} hitSlop={6} style={{ borderRadius: 6 }}>
+            <Icon name="X" size={15} color={muted} />
+          </Pressable>
+        </View>
+        {open && !screen ? <Text style={{ ...TEXT.note, color: muted, paddingLeft: 23 }}>{context.folders.join(", ")}</Text> : null}
       </View>
-      {open && !screen ? <Text style={{ ...TEXT.note, color: muted, paddingLeft: 26 }}>{context.folders.join(", ")}</Text> : null}
     </View>
   );
 }
