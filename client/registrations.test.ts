@@ -88,6 +88,7 @@ test("every name the plugin registers in the app is one Paseo accepts", async ()
   expect(names("addCommandCenterItem")).toEqual(["pin-agent", "unpin-agent", "open-knowledge", "open-workspace-knowledge", "tag-agent", "open-tags"]);
   expect(names("slash command name")).toEqual(["history", "tag", "untag", "tag-link", "tag-fetch"]);
   expect(names("addWorkspacePanel")).toEqual(["knowledge"]);
+  expect(names("addChatFooterItem")).toEqual(["context"]);
   expect(pills).toEqual([
     { agentId: "a1", id: "tags", label: "1 tag", visible: true },
     { agentId: "a1", id: "linked-projects", label: "Attached (1)" },
@@ -123,5 +124,16 @@ test("while tags are off nothing tag-only is registered, and switching them on i
   tagsChanged();
   await settled();
   expect(names("slash command name")).toEqual(["history"]);
+  cleanup();
+});
+
+test("an app without the chat footer gets everything else and no footer", async () => {
+  const { client, names } = fakeClient(() => ({}));
+  const { default: contribute } = await import("../index.client");
+  const older = new Proxy(client, { get: (target, prop: string) => (prop === "addChatFooterItem" ? undefined : (target as Record<string, unknown>)[prop]) });
+  const cleanup = contribute(older as never);
+  await settled();
+  expect(names("addChatFooterItem")).toEqual([]);
+  expect(names("addWorkspacePanel")).toEqual(["knowledge"]);
   cleanup();
 });

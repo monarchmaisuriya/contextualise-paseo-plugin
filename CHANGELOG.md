@@ -2,6 +2,14 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.41.0] - 2026-12-10
+- On Paseo 0.20.3 apps, a line at the end of each chat says what Contextualise gave it when it was created: how many attached folders, how many were left out past the 10-folder limit, and whether it got project knowledge (and whether the index was updating). Tap it to open that project's knowledge, or to list the folders. Older apps show nothing new; the Attached pill is unchanged.
+- Tool approvals read Paseo 0.20.3's own server and tool names when Paseo sends them, and fall back to reading the tool name on Paseo 0.20.2.
+- Settings that cannot be read now turn tool auto-approval off too, like knowledge and chat history, instead of failing the approval; the cause is logged once.
+- Looking up one workspace no longer lists every workspace; recording project roots stops when Paseo repeats a page cursor.
+- The off switch knob uses a theme colour instead of fixed white.
+- Built against the Paseo 0.20.3 SDK with the renamed lifecycle hooks; still requires Paseo 0.20.2 or later.
+
 ## 0.40.0 - 2026-12-09
 
 - Explain prepared-context source, freshness, verified project scope and omissions in the existing preview and retrieval diagnostics.

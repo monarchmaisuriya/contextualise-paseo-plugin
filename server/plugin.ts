@@ -102,7 +102,7 @@ export function contributeTags(server: PluginServerContext, resolveRoot: () => P
 
   // Fetch workers may use only the named read tools of the vendor they fetch; everything else they
   // ask for is denied. Every decision is logged, so the plugin log shows what each worker touched. Requests from any other agent are left alone.
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
+  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
     const decision = await fetcher.decide(agent.id, agent.cwd, request);
     if (!decision) return;
     console.log(`[contextualise] ${decision === "allow" ? "allowed" : "denied"} fetch worker ${agent.id} the tool ${request.name}`);

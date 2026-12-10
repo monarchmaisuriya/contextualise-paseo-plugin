@@ -33,6 +33,7 @@ import { knowledgeAttachmentSource } from "./shared/knowledge";
 import { followLinkPills } from "./client/link-pills";
 import { workspaceAttachmentSource } from "./shared/linked-projects";
 import { HistoryNoteRow } from "./client/history-row";
+import { ChatContextFooter } from "./client/chat-footer";
 import { HISTORY_ROW_KIND, historyCommandRpc, historyNoteSchema, parseHistoryCommand } from "./shared/history";
 
 // Shown, hidden, and moved under Paseo's Settings > Sidebar; hidden while tags are off.
@@ -187,6 +188,8 @@ export default function contribute(client: PluginClientContext) {
       },
     }),
   ];
+  // Apps before Paseo 0.20.3 have no chat footer.
+  if (client.addChatFooterItem) removers.push(client.addChatFooterItem({ id: "context", Component: ChatContextFooter }));
   return () => {
     for (const remove of removers) remove();
   };

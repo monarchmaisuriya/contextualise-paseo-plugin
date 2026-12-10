@@ -37,8 +37,7 @@ beforeEach(() => {
       },
     }),
     handle: (contract: { name: string }, handler: Handler) => rpcs.set(contract.name, handler),
-    on: () => {},
-    before: () => {},
+    addHook: () => {},
   };
   stop = contributeTags(server as never, async () => join(home, "plugin-data", "contextualise"));
 });

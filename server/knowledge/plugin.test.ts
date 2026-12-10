@@ -15,6 +15,7 @@ import { WorkspaceSummaries } from "../workspace-chats";
 import { preparedContextSchema } from "../../shared/context";
 
 type Handler = (...args: never[]) => unknown;
+const REQUEST_HOOKS = new Set(["workspace.create.before", "agent.create.before", "agent.open.before"]);
 
 describe("contributeKnowledge", () => {
   let home: string;
@@ -31,6 +32,7 @@ describe("contributeKnowledge", () => {
   const projectEntries: { projectId: string; projectDisplayName: string; projectCustomName?: string | null; projectRootPath: string }[] = [];
   const agentEntries: { agent: Record<string, unknown> }[] = [];
   let agentsDown = false;
+  let workspaceLists = 0;
   let tagSummaries: unknown[] = [];
   const timeline = [
     { item: { type: "user_message", text: "Document the queue" }, timestamp: "2026-10-29T10:00:00.000Z" },
@@ -40,7 +42,14 @@ describe("contributeKnowledge", () => {
     config: { get: async () => ({ requestId: "r", config: { plugins } }) },
     // Like Paseo, background workspaces are listed only when asked for.
     projects: { list: async () => ({ requestId: "r", projects: projectEntries }) },
-    workspaces: { list: async (options?: { includeBackground?: boolean }) => ({ entries: workspaceEntries.filter((entry) => options?.includeBackground || !entry.background), pageInfo: { hasMore: false, nextCursor: null } }) },
+    workspaces: {
+      list: async (options?: { includeBackground?: boolean }) => {
+        workspaceLists += 1;
+        return { entries: workspaceEntries.filter((entry) => options?.includeBackground || !entry.background), pageInfo: { hasMore: false, nextCursor: null } };
+      },
+      // Like Paseo, one workspace by id, background ones too; null when it has none.
+      ref: (id: string) => ({ refresh: async () => workspaceEntries.find((entry) => entry.id === id) ?? null }),
+    },
     agents: {
       list: async () => {
         if (agentsDown) throw new Error("daemon busy");
@@ -50,7 +59,7 @@ describe("contributeKnowledge", () => {
     },
   };
   const create = (cwd: string, config: Record<string, unknown> = {}) =>
-    (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string; mcpServers: Record<string, unknown> } }>)({ request: { config: { provider: "claude", cwd, ...config } } }, { paseo });
+    (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string; mcpServers: Record<string, unknown> } }>)({ request: { config: { provider: "claude", cwd, ...config } } }, { paseo });
   const attach = (query: string) => (rpcs.get("knowledge.attach-search") as (input: unknown, context: unknown) => Promise<{ items: { identifier: string; title: string; subtitle: string; text: string }[] } | undefined>)({ query }, { paseo });
   const call = (name: string, input: unknown) => (rpcs.get(name) as (input: unknown, context: unknown) => Promise<unknown>)(input, { paseo });
   const emit = async (name: string, event: unknown) => {
@@ -71,7 +80,7 @@ describe("contributeKnowledge", () => {
     expect(payload.items[0].id).toBe("source-workspace|workspace");
     const file = join(home, "plugin-data", "contextualise", "knowledge", "links.json");
     expect(existsSync(file)).toBe(false);
-    const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: { name: string; execute(input: unknown, context: unknown): Promise<{ text: string; isError?: boolean }> }[] }>)({ request: { cwd: top, tools: [] } }, { paseo });
+    const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: { name: string; execute(input: unknown, context: unknown): Promise<{ text: string; isError?: boolean }> }[] }>)({ request: { cwd: top, tools: [] } }, { paseo });
     const tool = opened.tools.find((tool) => tool.name === "workspace_attach")!;
     const grant = payload.items[0].text.split("\n")[0].split(": ")[1];
     expect((await tool.execute({ grant: "forged" }, { agent: { workspaceId: "w-top" }, paseo })).isError).toBe(true);
@@ -122,8 +131,8 @@ describe("contributeKnowledge", () => {
     projectEntries.length = 0;
     projectEntries.push({ projectId: "p-top", projectDisplayName: basename(top), projectRootPath: top });
     const server = {
-      before: (name: string, handler: Handler) => before.set(name, handler),
-      on: (name: string, handler: Handler) => on.set(name, [...(on.get(name) ?? []), handler]),
+      // Request hooks (their result replaces the request) apart from event hooks, which only observe.
+      addHook: (name: string, handler: Handler) => (REQUEST_HOOKS.has(name) ? before.set(name, handler) : on.set(name, [...(on.get(name) ?? []), handler])),
       handle: (contract: { name: string }, handler: Handler) => rpcs.set(contract.name, handler),
     };
     tagSummaries = [];
@@ -147,6 +156,25 @@ describe("contributeKnowledge", () => {
     expect(config.systemPrompt).toMatch(/^Be brief\.\n\n<!-- contextualise:knowledge -->/);
     expect(config.systemPrompt).toContain('- ARCHITECTURE.md "Overview"');
     expect(Object.keys(config.mcpServers).sort()).toEqual([KNOWLEDGE_SERVER, "paseo-memorise"]);
+  });
+
+  it("saves what a new chat was given on the chat, keeping other plugins' metadata, and answers it for the chat's footer", async () => {
+    const made = (await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ metadata?: Record<string, unknown> }>)({ request: { config: { provider: "claude", cwd: top }, metadata: { "other.key": 1 } } }, { paseo }));
+    expect(made.metadata).toEqual({ "other.key": 1, "contextualise.context": { version: 1, folders: [], leftOut: 0, knowledge: expect.stringMatching(/^(given|updating)$/), repoKey: expect.any(String) } });
+    const agents = paseo.agents as Record<string, unknown>;
+    const original = agents.ref;
+    let stored: unknown = made.metadata!["contextualise.context"];
+    agents.ref = () => ({ refresh: async () => ({ agent: { metadata: stored === undefined ? {} : { "contextualise.context": stored } } }) });
+    try {
+      expect(await call("context.chat", { agentId: "a1" })).toEqual(stored);
+      stored = undefined;
+      expect(await call("context.chat", { agentId: "a1" })).toBeNull();
+    } finally {
+      agents.ref = original;
+    }
+    // A chat Contextualise gave nothing to carries no context.
+    values = { ...values, knowledgeEnabled: false };
+    expect((await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ metadata?: Record<string, unknown> }>)({ request: { config: { provider: "claude", cwd: top } } }, { paseo })).metadata).toBeUndefined();
   });
 
   it("counts each agent given the knowledge tools, and answers the project's use over the last 7 days", async () => {
@@ -263,26 +291,60 @@ describe("contributeKnowledge", () => {
     expect((await create(top)).config.systemPrompt).toContain('Pinned:\n- ARCHITECTURE.md:1 "Overview"');
     await call("knowledge.project-enabled", { repoKey, enabled: false });
     expect((await create(top, { systemPrompt: "x" })).config).toMatchObject({ systemPrompt: "x", mcpServers: {} });
-    await emit("agent.turn_ended", { agent: { id: "a2", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
+    await emit("agent.turn.after", { agent: { id: "a2", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
     await call("knowledge.project-enabled", { repoKey, enabled: true });
     expect((await create(top)).config.systemPrompt).not.toContain("Document the queue");
   });
 
+  it("stops reading workspace pages when Paseo hands back the cursor it was given", async () => {
+    const workspaces = paseo.workspaces as Record<string, unknown>;
+    const original = workspaces.list;
+    const cursors: (string | undefined)[] = [];
+    workspaces.list = async (options: { page: { cursor?: string } }) => {
+      cursors.push(options.page.cursor);
+      if (cursors.length > 20) throw new Error("still paging");
+      return { entries: workspaceEntries, pageInfo: { hasMore: true, nextCursor: "same" } };
+    };
+    try {
+      await create(top);
+      // Each listing reads its first page, then the page at "same", which names "same" again, and stops.
+      const firstPages = cursors.filter((cursor) => cursor === undefined).length;
+      expect(firstPages).toBeGreaterThan(0);
+      expect(cursors.filter((cursor) => cursor === "same")).toHaveLength(firstPages);
+    } finally {
+      workspaces.list = original;
+    }
+  });
+
+  it("treats settings it cannot read as off for tool approval too, and logs the cause once", async () => {
+    settingsProblem = new Error("settings file is broken");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
+      await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p2", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
+      expect(respondToPermission).not.toHaveBeenCalled();
+      const causes = logged.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("count as off"));
+      expect(causes).toEqual([expect.stringMatching(/^\[contextualise\] .*settings file is broken/)]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("leaves knowledge tool requests to the user when automatic approval is off", async () => {
     values = { ...values, knowledgeAutoApproveTools: false };
-    await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
+    await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
     expect(respondToPermission).not.toHaveBeenCalled();
   });
 
   it("approves the knowledge tools and nothing else", async () => {
-    await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
-    await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "p2", name: "Bash" } });
+    await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search` } });
+    await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p2", name: "Bash" } });
     expect(respondToPermission).toHaveBeenCalledTimes(1);
     expect(respondToPermission).toHaveBeenCalledWith({ requestId: "p1", response: { behavior: "allow" } });
   });
 
   it("approves only the knowledge tools by exact name, not other tools on a server with a similar name", async () => {
-    const ask = (id: string, request: Record<string, unknown>) => emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id, ...request } });
+    const ask = (id: string, request: Record<string, unknown>) => emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id, ...request } });
     await ask("p1", { name: `mcp__${KNOWLEDGE_SERVER}__x__write_file` });
     await ask("p2", { name: `mcp__${KNOWLEDGE_SERVER}__delete_everything` });
     await ask("p3", { name: "CodexMcpElicitation", metadata: { serverName: KNOWLEDGE_SERVER }, description: 'Allow the paseo-contextualise MCP server to run tool "drop_table"?' });
@@ -292,6 +354,12 @@ describe("contributeKnowledge", () => {
     // Reading another agent's conversation is left to M every time.
     await ask("p7", { name: `mcp__${KNOWLEDGE_SERVER}__conversation_read` });
     expect(respondToPermission.mock.calls.map((call) => (call as unknown as [{ requestId: string }])[0].requestId)).toEqual(["p4", "p5", "p6"]);
+  });
+
+  it("approves a knowledge tool named by Paseo's structured identity, whatever the provider calls it", async () => {
+    await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: "knowledge_search", mcp: { server: KNOWLEDGE_SERVER, tool: "knowledge_search" } } });
+    await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p2", name: `mcp__${KNOWLEDGE_SERVER}__knowledge_search`, mcp: { server: KNOWLEDGE_SERVER, tool: "conversation_read" } } });
+    expect(respondToPermission.mock.calls.map((call) => (call as unknown as [{ requestId: string }])[0].requestId)).toEqual(["p1"]);
   });
 
   it("offers matching entries to Attach, with the snippet that matched and the full text", async () => {
@@ -341,15 +409,15 @@ describe("contributeKnowledge", () => {
     await create(top);
     const { projects } = await call("knowledge.projects", {}) as { projects: { repoKey: string }[] };
     const repoKey = projects[0].repoKey;
-    await emit("agent.turn_ended", { agent: { id: "parent", provider: "claude", cwd: top, title: "Parent" }, outcome: { kind: "completed" } });
-    await emit("agent.turn_ended", { agent: { id: "child", parentAgentId: "parent", provider: "claude", cwd: top, title: "Child" }, outcome: { kind: "completed" } });
+    await emit("agent.turn.after", { agent: { id: "parent", provider: "claude", cwd: top, title: "Parent" }, outcome: { kind: "completed" } });
+    await emit("agent.turn.after", { agent: { id: "child", parentAgentId: "parent", provider: "claude", cwd: top, title: "Child" }, outcome: { kind: "completed" } });
     expect(await call("knowledge.task-relations", { repoKey, id: "task:parent" })).toMatchObject({ children: [{ id: "task:child", title: "Child", native: false }] });
     expect(await call("knowledge.task-relations", { repoKey, id: "task:child" })).toMatchObject({ parent: { id: "task:parent", title: "Parent" } });
   });
 
   it("offers each whole project in Attach when nothing is typed, after checking it for changes", async () => {
     await create(top);
-    await emit("agent.turn_ended", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
+    await emit("agent.turn.after", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
     const dir = join(home, "plugin-data", "contextualise", "knowledge");
     const store = new KnowledgeStore(join(dir, readdirSync(dir).find((name) => name.endsWith(".sqlite")) as string));
     store.replaceSource({ path: "(area)/api", kind: "brief", blob: "g", chunks: [{ title: "About api", body: "Serves requests.", line: 1 }] });
@@ -436,15 +504,16 @@ describe("contributeKnowledge", () => {
     values = { ...values, knowledgeEnabled: false };
     for (const [name, handler] of rpcs) {
       // Linked projects are folder access, not knowledge, so they keep working while it is off.
-      // Linked projects and chat history are not knowledge, so they keep working while it is off.
-      if (name === "knowledge.attach-search" || name === "knowledge.memorise-status" || name.startsWith("links.") || name.startsWith("history.")) continue;
+      // Linked projects and chat history are not knowledge, so they keep working while it is off, and
+      // so does what a chat was given, which names its attached folders.
+      if (name === "knowledge.attach-search" || name === "knowledge.memorise-status" || name.startsWith("links.") || name.startsWith("history.") || name === "context.chat") continue;
       await expect((handler as (input: unknown, context: unknown) => Promise<unknown>)({}, { paseo }), name).rejects.toThrow("Project knowledge is off. Turn it on in Settings > Contextualise.");
     }
     expect(await attach("")).toEqual({ items: [] });
     const folders = join(home, "plugin-data", "contextualise", "knowledge", "folders.json");
     const folder = join(home, "notes");
     mkdirSync(folder);
-    await emit("workspace.created", { workspace: { cwd: folder } });
+    await emit("workspace.create.after", { workspace: { cwd: folder } });
     expect(existsSync(folders)).toBe(false);
     expect(await contribution.generatedTitles()).toEqual(new Map());
   });
@@ -494,7 +563,7 @@ describe("contributeKnowledge", () => {
   });
 
   it("records a task when an agent's turn ends, shown to the next agent", async () => {
-    await emit("agent.turn_ended", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
+    await emit("agent.turn.after", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, outcome: { kind: "completed" } });
     expect((await create(top)).config.systemPrompt).toContain('"Document the queue" (completed; README.md)');
   });
 
@@ -511,12 +580,12 @@ describe("contributeKnowledge", () => {
     });
     const schedule = vi.spyOn(Generator.prototype, "schedule");
     try {
-      await emit("agent.turn_started", { agent: { id: "a1" }, turnId: "old" });
-      const ending = emit("agent.turn_ended", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, turnId: "old", outcome: { kind: "completed" } });
+      await emit("agent.turn.before", { agent: { id: "a1" }, turnId: "old" });
+      const ending = emit("agent.turn.after", { agent: { id: "a1", provider: "codex", cwd: top, title: null }, turnId: "old", outcome: { kind: "completed" } });
       await captured;
       const admission = ended.mock.results[0].value as () => boolean;
       expect(admission()).toBe(true);
-      await emit("agent.turn_started", { agent: { id: "a1" }, turnId: "new" });
+      await emit("agent.turn.before", { agent: { id: "a1" }, turnId: "new" });
       expect(summaryStart).toHaveBeenLastCalledWith("a1", "new");
       expect(generationStart).toHaveBeenLastCalledWith("a1", "new");
       await ending;
@@ -532,7 +601,7 @@ describe("contributeKnowledge", () => {
 
   describe("summaries of the workspace's other chats", () => {
     const createWith = (config: Record<string, unknown>, env?: Record<string, string>) =>
-      (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top, ...config }, ...(env ? { env } : {}) } }, { paseo });
+      (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top, ...config }, ...(env ? { env } : {}) } }, { paseo });
     const summary = (goal: string, updatedAt: string) => ({ summary: { goal, done: [], decisions: [], open: [], facts: [] }, anchor: { units: 2, tail: "x" }, messages: 2, coveredTo: "2026-11-11T09:00:00.000Z", updatedAt, complete: true });
     beforeEach(() => {
       values = { ...values, workspaceSummaries: true };
@@ -568,7 +637,7 @@ describe("contributeKnowledge", () => {
       const stored = () => Object.keys(JSON.parse(readFileSync(join(home, "plugin-data", "contextualise", "knowledge", "chat-summaries.json"), "utf8")).chats);
       await call("history.command", { agentId: "a-old", action: "off" });
       expect(stored()).toEqual(["a-new"]);
-      await emit("agent.archived", { agent: { id: "a-new" }, archivedAt: "2026-11-11T12:00:00.000Z" });
+      await emit("agent.archive.after", { agent: { id: "a-new" }, archivedAt: "2026-11-11T12:00:00.000Z" });
       expect(stored()).toEqual([]);
       const prompt = (await createWith({})).config.systemPrompt!;
       expect(prompt).toContain('"New work"');
@@ -599,7 +668,7 @@ describe("contributeKnowledge", () => {
         timeline: { refetch: async () => ({ epoch: "e1", reset: false, entries: [{ item: { type: "user_message", text: `the list import in ${agentId}` }, timestamp: "2026-11-11T09:00:00.000Z", seqStart: 1 }], hasOlder: false, hasNewer: false, startCursor: null, endCursor: null, error: null }) },
       });
       try {
-        const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
+        const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
         expect(opened.tools.map((entry) => entry.name).filter((name) => name.startsWith("workspace_history_"))).toEqual(["workspace_history_chats", "workspace_history_search", "workspace_history_load", "workspace_history_read"]);
         const found = (await opened.tools.find((entry) => entry.name === "workspace_history_search")!.execute({ query: "list import" }, { agent: { id: "a-new", workspaceId: "w-top" }, paseo })).text;
         expect(found).toContain("Quoted from M's other chats in this workspace.");
@@ -608,7 +677,7 @@ describe("contributeKnowledge", () => {
         expect(found).toContain("the list import in a-archived");
         for (const left of ["a-new", "a-worker", "a-internal", "a-bg", "a-elsewhere"]) expect(found).not.toContain(`the list import in ${left}`);
         respondToPermission.mockClear();
-        await emit("agent.permission_requested", { agent: { id: "a-new", cwd: top }, request: { id: "p-ws", name: "mcp__paseo__workspace_history_search" } });
+        await emit("agent.permission.before", { agent: { id: "a-new", cwd: top }, request: { id: "p-ws", name: "mcp__paseo__workspace_history_search" } });
         expect(respondToPermission).not.toHaveBeenCalled();
       } finally {
         agents.ref = original;
@@ -652,7 +721,7 @@ describe("contributeKnowledge", () => {
       const original = agents.ref;
       agents.ref = () => ({ respondToPermission, refresh: async () => {}, current: () => ({ createdAt: "2026-11-11T11:50:00.000Z" }), timeline: { refetch: async () => ({ epoch: "e1", reset: false, entries: [], hasOlder: false, hasNewer: false, startCursor: null, endCursor: null, error: null }) } });
       try {
-        const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
+        const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
         const updates = opened.tools.find((entry) => entry.name === "attachment_updates")!;
         // The caller is a-new: it is left out; the other chat of its workspace is given with its summary.
         const grant = (await contribution.attachmentGrant({ kind: "tag", key: "auth", upTo: "2026-11-11T11:00:00.000Z" }))!.split(" ").at(-1)!;
@@ -689,7 +758,7 @@ describe("contributeKnowledge", () => {
       const original = agents.ref;
       agents.ref = () => ({ respondToPermission, refresh: async () => {}, current: () => ({ createdAt: "2026-11-11T11:50:00.000Z" }) });
       try {
-        const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
+        const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-new", workspaceId: "w-top", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
         const updates = opened.tools.find((entry) => entry.name === "attachment_updates")!;
         // A grant is redeemed once, so each ask gets its own.
         const ask = async (agentId: string) => {
@@ -741,7 +810,7 @@ describe("contributeKnowledge", () => {
     afterEach(() => {
       (paseo.agents as Record<string, unknown>).ref = originalRef;
     });
-    const toolsOf = async () => (await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a1", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo })).tools;
+    const toolsOf = async () => (await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a1", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo })).tools;
     const tool = async (name: string) => (await toolsOf()).find((entry) => entry.name === name)!;
     const asChat = { agent: { id: "a1", workspaceId: "w1" }, paseo };
 
@@ -771,40 +840,40 @@ describe("contributeKnowledge", () => {
       const made = await create(cwd, { systemPrompt: "Worker task only" });
       expect(made.config.systemPrompt).toBe("Worker task only");
       const inherited = { name: "vendor_read" };
-      const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: unknown[] }>)({ request: { agentId: "worker", cwd, tools: [inherited] } }, { paseo });
+      const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: unknown[] }>)({ request: { agentId: "worker", cwd, tools: [inherited] } }, { paseo });
       expect(opened.tools).toEqual([inherited]);
     });
 
     it("tells a new chat about the tools, and leaves its tool policy alone (Paseo refuses preapproving its own server)", async () => {
-      const made = (await (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string; toolPolicy?: { preapproved: { server: string; tool: string }[] } } }>)({ request: { config: { provider: "claude", cwd: top, systemPrompt: "Be brief." } } }, { paseo })).config;
+      const made = (await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string; toolPolicy?: { preapproved: { server: string; tool: string }[] } } }>)({ request: { config: { provider: "claude", cwd: top, systemPrompt: "Be brief." } } }, { paseo })).config;
       expect(made.systemPrompt).toContain("Be brief.");
       expect(made.systemPrompt).toContain("If the `history_search` tool is available");
       expect(made.toolPolicy).toBeUndefined();
       // A fork carries its parent's prompt: the note is replaced, not repeated.
-      const again = (await (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top, systemPrompt: made.systemPrompt } } }, { paseo })).config;
+      const again = (await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top, systemPrompt: made.systemPrompt } } }, { paseo })).config;
       expect(again.systemPrompt?.split("## Chat history (Contextualise)").length).toBe(2);
     });
 
     it("allows a history tool asked for through Paseo's tool server", async () => {
       respondToPermission.mockClear();
-      await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "h1", name: "mcp__paseo__history_search" } });
-      await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "h2", name: "mcp__paseo__spawn_agent" } });
+      await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "h1", name: "mcp__paseo__history_search" } });
+      await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "h2", name: "mcp__paseo__spawn_agent" } });
       expect(respondToPermission).toHaveBeenCalledTimes(1);
       expect(respondToPermission).toHaveBeenCalledWith({ requestId: "h1", response: { behavior: "allow" } });
     });
 
     it("adds one row for each compaction, however many turns end", async () => {
-      await emit("agent.turn_ended", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
+      await emit("agent.turn.after", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
       expect(appended.map(({ row }) => row.id)).toEqual(["compaction-e1-3"]);
       expect(appended[0].row.data.title).toBe("Context compacted automatically (about 150,000 tokens before)");
-      await emit("agent.turn_ended", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
+      await emit("agent.turn.after", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
       // After a restart Paseo rebuilds the timeline with new ids, and the compaction is still noted.
       epoch = "e2";
-      await emit("agent.turn_ended", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
+      await emit("agent.turn.after", { agent: { id: "a1", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
       expect(appended).toHaveLength(1);
       // A chat with its history tools off gets no rows.
       await call("history.command", { agentId: "a2", action: "off" });
-      await emit("agent.turn_ended", { agent: { id: "a2", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
+      await emit("agent.turn.after", { agent: { id: "a2", provider: "claude", cwd: top, title: null }, outcome: { kind: "completed" } });
       expect(appended.filter(({ agentId, row }) => agentId === "a2" && row.id.startsWith("compaction-"))).toEqual([]);
     });
 
@@ -842,10 +911,10 @@ describe("contributeKnowledge", () => {
       expect((await updates.execute({ grants: [readLine!.split("with grant: ")[1].trim()] }, asChat)).text).toContain("1 grant refused: not written by Contextualise, or changed.");
       // Approved without M, like the history tools.
       respondToPermission.mockClear();
-      await emit("agent.permission_requested", { agent: { id: "a1", cwd: top }, request: { id: "u1", name: "mcp__paseo__attachment_updates" } });
+      await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "u1", name: "mcp__paseo__attachment_updates" } });
       expect(respondToPermission).toHaveBeenCalledWith({ requestId: "u1", response: { behavior: "allow" } });
       // New chats are told to call it every turn.
-      const made = (await (before.get("agent.create") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top } } }, { paseo })).config;
+      const made = (await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top } } }, { paseo })).config;
       expect(made.systemPrompt).toContain("at the start of every turn, before answering, call it");
     });
 
@@ -868,7 +937,7 @@ describe("contributeKnowledge", () => {
     let web2: string;
     type Created = { config: { systemPrompt?: string; providerOptions?: Record<string, unknown> }; env?: Record<string, string> };
     const createIn = (cwd: string, config: Record<string, unknown> = {}, env?: Record<string, string>) =>
-      (before.get("agent.create") as (input: unknown, context: unknown) => Promise<Created>)({ request: { config: { provider: "claude", cwd, ...config }, ...(env ? { env } : {}) } }, { paseo });
+      (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<Created>)({ request: { config: { provider: "claude", cwd, ...config }, ...(env ? { env } : {}) } }, { paseo });
     beforeEach(() => {
       api = realpathSync(mkdtempSync(join(tmpdir(), "contextualise-linked-api-")));
       web2 = realpathSync(mkdtempSync(join(tmpdir(), "contextualise-linked-web2-")));
@@ -893,13 +962,13 @@ describe("contributeKnowledge", () => {
     // Paseo's order for a new workspace: workspace.create with the first message's attachments, then
     // the workspace saved and workspace.created sent without waiting, then the first chat's hook.
     const createWorkspace = async (source: Record<string, unknown>, texts: string[]) =>
-      (before.get("workspace.create") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { source, firstAgentContext: { prompt: "Explain the flow", attachments: texts.map((text) => ({ type: "text", mimeType: "text/plain", text, ...(text.startsWith("Attach grant") ? { externalResource: projectRow } : {}) })) } } }, { paseo });
+      (before.get("workspace.create.before") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { source, firstAgentContext: { prompt: "Explain the flow", attachments: texts.map((text) => ({ type: "text", mimeType: "text/plain", text, ...(text.startsWith("Attach grant") ? { externalResource: projectRow } : {}) })) } } }, { paseo });
     const workspaceCreated = (workspace: { id: string; projectId: string; cwd: string }) => {
-      for (const handler of on.get("workspace.created") ?? []) void (handler as (event: unknown, context: unknown) => Promise<void>)({ workspace: { ...workspace, name: null, archivedAt: null } }, { paseo });
+      for (const handler of on.get("workspace.create.after") ?? []) void (handler as (event: unknown, context: unknown) => Promise<void>)({ workspace: { ...workspace, name: null, archivedAt: null } }, { paseo });
     };
     const linkedPaths = async (workspaceId: string) => ((await call("links.list", { workspaceId })) as { links: { path: string }[] }).links.map((link) => link.path);
     type Tool = { name: string; execute(input: { grant: string }, context: unknown): Promise<{ text: string; isError?: boolean }> };
-    const attachTool = async () => (await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a1", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo })).tools.find((entry) => entry.name === "project_attach")!;
+    const attachTool = async () => (await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a1", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo })).tools.find((entry) => entry.name === "project_attach")!;
 
     it("attaches a project picked in a new worktree workspace's first message before its first chat starts, without the agent", async () => {
       const row = await apiRow();
@@ -948,7 +1017,7 @@ describe("contributeKnowledge", () => {
       workspaceCreated({ id: "w2", projectId: "p-web2", cwd: web2 });
       expect((await createIn(web2)).config.providerOptions).toBeUndefined();
       expect(await linkedPaths("w2")).toEqual([]);
-      expect(await (before.get("workspace.create") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { source: { kind: "directory", path: top } } }, { paseo })).toBeUndefined();
+      expect(await (before.get("workspace.create.before") as (input: unknown, context: unknown) => Promise<unknown>)({ request: { source: { kind: "directory", path: top } } }, { paseo })).toBeUndefined();
     });
 
     it("tells every chat given project knowledge when to call project_attach, and puts the grant on the project row's first line", async () => {
@@ -970,12 +1039,22 @@ describe("contributeKnowledge", () => {
       expect(other.config.systemPrompt ?? "").not.toContain("## Attached projects");
     });
 
+    it("looks a workspace up by its id, without listing every workspace", async () => {
+      workspaceEntries.push({ id: "wbg", workspaceDirectory: api, projectId: "p-api", background: true });
+      workspaceLists = 0;
+      expect(await call("links.workspace-files", { workspaceId: "w1", query: "" })).toEqual({ files: [] });
+      expect(workspaceLists).toBe(0);
+      await expect(call("links.workspace-files", { workspaceId: "w-gone", query: "" })).rejects.toThrow("Paseo has no workspace w-gone");
+      // A New Chat marker naming a background workspace at another folder is not trusted.
+      expect((await createIn(top, {}, { CONTEXTUALISE_LINK_WORKSPACE: "wbg" })).config.providerOptions).toBeUndefined();
+    });
+
     it("uses the authoritative create workspace even when a shared-folder marker names another workspace", async () => {
       workspaceEntries.push({ id: "w3", workspaceDirectory: top, projectId: "p-web" });
       await call("links.add", { workspaceId: "w1", path: api });
       await call("links.add", { workspaceId: "w3", path: web2 });
       const createFor = (workspaceId: string | null) =>
-        (before.get("agent.create") as (input: unknown, context: unknown) => Promise<Created>)({ request: { workspaceId, config: { provider: "claude", cwd: top }, env: { CONTEXTUALISE_LINK_WORKSPACE: "w1" } } }, { paseo });
+        (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<Created>)({ request: { workspaceId, config: { provider: "claude", cwd: top }, env: { CONTEXTUALISE_LINK_WORKSPACE: "w1" } } }, { paseo });
       expect((await createFor("w3")).config.providerOptions).toEqual({ additionalDirectories: [web2] });
       expect((await createFor(null)).config.providerOptions).toBeUndefined();
     });
@@ -1065,6 +1144,7 @@ describe("contributeKnowledge", () => {
       const created: unknown[] = [];
       const api = paseo as unknown as Record<string, Record<string, unknown>>;
       const ref = api.agents.ref;
+      const workspaceRef = api.workspaces.ref;
       api.agents.ref = () => ({ refresh: async () => null, current: () => ({ id: "a1", provider: "claude", model: "opus", currentModeId: "default", thinkingOptionId: null, title: "Fix login" }), timeline: { refetch: async () => ({ entries: timeline, hasOlder: false, startCursor: null }) } });
       api.workspaces.ref = (workspaceId: string) => ({ agents: { create: async (options: unknown) => (created.push({ workspaceId, ...(options as object) }), { id: "a2" }) } });
       try {
@@ -1074,7 +1154,7 @@ describe("contributeKnowledge", () => {
         expect((created[1] as { prompt: string }).prompt).toMatch(/^Carry on from the chat "Fix login"[\s\S]*Document the queue/);
       } finally {
         api.agents.ref = ref;
-        delete api.workspaces.ref;
+        api.workspaces.ref = workspaceRef;
       }
     });
 
@@ -1215,7 +1295,7 @@ describe("contributeKnowledge", () => {
         const before = [...timeline];
         timeline.splice(0, timeline.length, { item: { type: "user_message", text: "Change things" }, timestamp: "2026-11-08T05:00:00.000Z" }, ...files.map((file, index) => ({ item: { type: "tool_call", name: "write", status: "completed", detail: { type: "write", filePath: join(develop, file) } }, timestamp: `2026-11-08T05:0${index + 1}:00.000Z` })));
         try {
-          await emit("agent.turn_ended", { agent: { id: "a-render", workspaceId, provider: "claude", cwd: develop, title: "Add render.yaml" }, outcome: { kind: "completed" } });
+          await emit("agent.turn.after", { agent: { id: "a-render", workspaceId, provider: "claude", cwd: develop, title: "Add render.yaml" }, outcome: { kind: "completed" } });
         } finally {
           timeline.splice(0, timeline.length, ...before);
         }
@@ -1281,7 +1361,7 @@ describe("contributeKnowledge", () => {
           timeline: { refetch: async () => ({ epoch: "e1", reset: false, entries: said[agentId] ? [{ item: { type: "user_message", text: said[agentId].text }, timestamp: said[agentId].at, seqStart: 1 }] : [], hasOlder: false, hasNewer: false, startCursor: null, endCursor: null, error: null }) },
         });
         try {
-          const opened = await (before.get("agent.session_open") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-own", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
+          const opened = await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a-own", workspaceId: "w1", provider: "claude", cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {} } }, { paseo });
           expect(opened.tools.map((entry) => entry.name).filter((name) => name.startsWith("attached_history_"))).toEqual(["attached_history_search", "attached_history_load", "attached_history_read"]);
           const search = opened.tools.find((entry) => entry.name === "attached_history_search")!;
           const asChat = { agent: { id: "a-own", workspaceId: "w1" }, paseo };
@@ -1305,9 +1385,9 @@ describe("contributeKnowledge", () => {
           expect((await search.execute({ query: "list" }, { agent: { id: "a-render", workspaceId: "w1" }, paseo })).text).toContain("No chats to search");
           // Unlike the history tools, it is left to M on every call.
           respondToPermission.mockClear();
-          await emit("agent.permission_requested", { agent: { id: "a-own", cwd: top }, request: { id: "p-attached", name: "mcp__paseo__attached_history_search" } });
-          await emit("agent.permission_requested", { agent: { id: "a-own", cwd: top }, request: { id: "p-load", name: "mcp__paseo__attached_history_load" } });
-          await emit("agent.permission_requested", { agent: { id: "a-own", cwd: top }, request: { id: "p-codex", name: "CodexMcpElicitation", metadata: { serverName: "paseo" }, description: 'Allow the paseo MCP server to run tool "attached_history_search"?' } });
+          await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-attached", name: "mcp__paseo__attached_history_search" } });
+          await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-load", name: "mcp__paseo__attached_history_load" } });
+          await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-codex", name: "CodexMcpElicitation", metadata: { serverName: "paseo" }, description: 'Allow the paseo MCP server to run tool "attached_history_search"?' } });
           expect(respondToPermission).not.toHaveBeenCalled();
           await call("links.remove", { workspaceId: "w1", attachedWorkspaceId: "wd" });
           expect((await search.execute({ query: "list" }, asChat)).text).toContain("No chats to search");
@@ -1344,6 +1424,8 @@ describe("contributeKnowledge", () => {
         const chat = await createIn(top);
         expect((chat.config.providerOptions as { additionalDirectories: string[] }).additionalDirectories).toEqual(names.slice(0, 10).map((name) => join(develop, name)));
         expect(chat.config.systemPrompt).toContain(`Not added, because a chat gets at most 10 attached folders: ${join(develop, "repo10")}.`);
+        // The chat's footer says the same: what it got, and how many were left out.
+        expect((chat as { metadata?: Record<string, unknown> }).metadata?.["contextualise.context"]).toMatchObject({ version: 1, folders: names.slice(0, 10), leftOut: 1 });
         workspaceEntries.splice(workspaceEntries.findIndex((entry) => entry.id === "wd"), 1);
         expect((await createIn(top)).config.providerOptions).toBeUndefined();
       });

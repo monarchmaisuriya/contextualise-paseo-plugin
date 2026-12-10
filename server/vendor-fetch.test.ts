@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { FetchProvider, Route } from "../shared/contracts";
-import { BUILT_IN_ROUTES, buildFetchPrompt, chooseRoute, isAllowedWorkerTool, jsonObjectIn, parseFetchReply } from "./vendor-fetch";
+import { BUILT_IN_ROUTES, buildFetchPrompt, chooseRoute, isAllowedWorkerTool, jsonObjectIn, parseFetchReply, requestedTool } from "./vendor-fetch";
 
 const route = (vendor: Route["vendor"], provider: FetchProvider): Route => {
   const found = BUILT_IN_ROUTES.find((candidate) => candidate.vendor === vendor && candidate.provider === provider);
@@ -37,6 +37,16 @@ test("a Codex worker is allowed only a matching server and tool from its approva
   expect(isAllowedWorkerTool(notion, { name: "exec", description: "run ls" })).toBe(false);
   expect(isAllowedWorkerTool(notion, claude("mcp__notion__notion-fetch"))).toBe(false);
   expect(isAllowedWorkerTool(notion, claude("ToolSearch"))).toBe(false);
+});
+
+test("Paseo's structured tool identity is read first, for either provider, and the name is parsed only without it", () => {
+  // Paseo 0.20.3 names the server and tool apart; a tool name holding "__" no longer splits wrongly.
+  expect(requestedTool("claude", { name: "mcp__a__b__c", mcp: { server: "a__b", tool: "c" } })).toEqual({ server: "a__b", tool: "c" });
+  expect(requestedTool("codex", { name: "CodexMcpElicitation", description: "Allow?", mcp: { server: "notion", tool: "notion-fetch" } })).toEqual({ server: "notion", tool: "notion-fetch" });
+  expect(isAllowedWorkerTool(route("notion", "codex"), { name: "CodexMcpElicitation", description: "Allow?", mcp: { server: "notion", tool: "notion-fetch" } })).toBe(true);
+  expect(isAllowedWorkerTool(route("notion", "codex"), { name: "CodexMcpElicitation", mcp: { server: "notion", tool: "notion-update-page" } })).toBe(false);
+  // An older Paseo sends no mcp field: the name still decides.
+  expect(requestedTool("claude", { name: "mcp__notion__notion-fetch" })).toEqual({ server: "notion", tool: "notion-fetch" });
 });
 
 test("no built-in allowed tool name looks like a write", () => {
