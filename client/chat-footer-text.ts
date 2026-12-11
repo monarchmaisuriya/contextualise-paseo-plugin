@@ -2,13 +2,14 @@ import type { ChatContext } from "../shared/context";
 import { plural } from "./plural";
 
 // What this chat is missing from what Contextualise meant to give it when it was created: attached folders left out past
-// the limit, project knowledge whose index was still being built, or knowledge that could not be given. These are the
-// only things the footer says. Knowledge given and folders attached are the normal case (the Attach pill already
-// lists the folders), so a chat that got everything gets no footer. Empty when nothing is missing.
+// the limit, or knowledge that could not be given. These are the only things the footer says. Knowledge given and
+// folders attached are the normal case (the Attach pill already lists the folders), so a chat that got everything gets
+// no footer. An index still updating at creation is not a gap: it finishes in the background, every knowledge search
+// waits for it, and the agent's map already says so, while this footer is read once and could never clear. Empty when
+// nothing is missing.
 export function chatContextGaps(context: ChatContext): string[] {
   return [
     ...(context.leftOut > 0 ? [`${plural(context.leftOut, "attached folder")} left out (limit reached)`] : []),
-    ...(context.knowledge === "updating" ? ["project knowledge may be stale: its index was still updating"] : []),
     ...(context.knowledge === "unavailable" ? ["project knowledge unavailable"] : []),
   ];
 }

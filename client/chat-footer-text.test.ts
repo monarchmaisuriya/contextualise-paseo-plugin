@@ -7,7 +7,9 @@ test("the line names only what the chat is missing, and is absent when it got ev
   expect(chatContextLine({ ...context, knowledge: "given", repoKey: "r" })).toBeNull();
   expect(chatContextLine(context)).toBeNull();
   expect(chatContextLine({ ...context, folders: ["api"], leftOut: 3, knowledge: "given" })).toBe("Context: 3 attached folders left out (limit reached)");
-  expect(chatContextLine({ ...context, leftOut: 1, knowledge: "updating" })).toBe("Context: 1 attached folder left out (limit reached) · project knowledge may be stale: its index was still updating");
+  // An index still updating at creation catches up within the chat, and the agent's map already says so.
+  expect(chatContextLine({ ...context, knowledge: "updating", repoKey: "r" })).toBeNull();
+  expect(chatContextLine({ ...context, leftOut: 1, knowledge: "updating" })).toBe("Context: 1 attached folder left out (limit reached)");
   expect(chatContextLine({ ...context, folders: [], knowledge: "unavailable" })).toBe("Context: project knowledge unavailable");
 });
 
