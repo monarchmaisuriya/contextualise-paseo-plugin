@@ -2,6 +2,10 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.41.4] - 2026-12-11
+
+- The context footer no longer says "project knowledge may be stale" when a chat started while the project's index was still updating. That index finishes in the background and every knowledge search waits for it, but the footer was read once and never cleared. The agent's project map still says when the index was updating. Folders left out and knowledge that could not be given still show.
+
 ## [0.41.3] - 2026-12-10
 
 - The context footer shows only when the chat is missing part of its context: attached folders left out past the 10-folder limit, project knowledge whose index was still updating, or knowledge that could not be given. A chat that got everything ("Context · project knowledge") shows no footer. Pressing it lists the folders the chat did get, or opens project knowledge.
