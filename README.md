@@ -11,7 +11,7 @@ Requires Paseo 0.21.1 or newer.
 ## Install
 
 ```bash
-paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.42.0
+paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.43.0
 ```
 
 ## Tags

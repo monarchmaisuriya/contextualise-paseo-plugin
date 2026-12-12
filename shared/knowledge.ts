@@ -253,6 +253,13 @@ export const memoriseStatusRpc = defineRpc({
   output: z.object({ state: memoriseStateSchema }),
 });
 
+// This plugin's chat tools that Paseo's tool policy blocked, by provider, as of each provider's last chat opened. Answered while project knowledge is off: the history and attach tools are not knowledge.
+export const toolPolicyRpc = defineRpc({
+  name: "tools.policy",
+  input: z.object({}),
+  output: z.object({ blocked: z.array(z.object({ provider: z.string(), tools: z.array(z.string()) })) }),
+});
+
 // The tools an agent gets for its project's knowledge, by name.
 export const KNOWLEDGE_TOOLS = ["knowledge_search", "knowledge_read", "knowledge_outline", "knowledge_history", "knowledge_impact"] as const;
 export type KnowledgeTool = (typeof KNOWLEDGE_TOOLS)[number];

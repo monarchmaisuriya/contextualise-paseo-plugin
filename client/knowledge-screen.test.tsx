@@ -8,6 +8,7 @@ const host = vi.hoisted(() => ({
   queries: [] as { queryKey: string[]; enabled?: boolean }[],
   projects: [] as Record<string, unknown>[],
   knowledgeEnabled: true,
+  projectGroups: [] as { key: string; items: { kind: string; id: string; hostId: string; key: string }[] }[],
 }));
 
 // The host hooks are external boundaries. Inspect real screen elements and invoke their handlers
@@ -25,9 +26,10 @@ vi.mock("react", async (original) => ({
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => vi.fn(async () => ({})),
+  useProjects: () => host.projectGroups,
   useSettings: () => ({ status: "ready", values: { knowledgeGenerate: true, knowledgeEnabled: host.knowledgeEnabled } }),
 }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", Icon: "Icon", useToast: () => ({ error: vi.fn() }) }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", Icon: "Icon", ProjectIcon: "ProjectIcon", useToast: () => ({ error: vi.fn() }) }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: string[]; enabled?: boolean }) => {
     host.queries.push(options);
@@ -71,6 +73,7 @@ beforeEach(() => {
   host.queries = [];
   host.projects = [project];
   host.knowledgeEnabled = true;
+  host.projectGroups = [];
   // Choose the project using the same synchronization effect as the host screen.
   render();
   host.effects.forEach((effect) => effect());
@@ -124,6 +127,15 @@ test("project synchronization clears search", () => {
   render();
   host.effects.forEach((effect) => effect());
   expect(render().find((node) => node.props.label === "Search project knowledge")!.props.value).toBe("");
+});
+
+test("the project title shows Paseo's icon for the project rooted at its folder, and none for a folder Paseo has no project for", () => {
+  host.projects = [{ ...project, top: "/repo/api" }];
+  expect(render().some((node) => node.type === "ProjectIcon")).toBe(false);
+  const ref = { kind: "project", id: "p-api", hostId: "test-host", key: "project:test-host:p-api" };
+  host.projectGroups = [{ key: "/repo/api", items: [ref] }];
+  const icon = render().find((node) => node.type === "ProjectIcon");
+  expect(icon?.props).toEqual({ project: ref, size: 20, displayName: "api" });
 });
 
 test("desktop project title is the chooser without a separate sidebar", () => {
@@ -195,7 +207,7 @@ test("workspace attachment management stays outside the disabled knowledge bound
   host.state = [];
   host.cursor = 0;
   host.knowledgeEnabled = false;
-  const props = { workspaceId: "w1", theme: { colors: {} }, navigation: undefined } as never;
+  const props = { workspaceId: "w1", host: { id: "test-host", label: "Test" }, theme: { colors: {} }, navigation: undefined } as never;
   const initial = elements(WorkspaceKnowledgePanel(props));
   initial.find((node) => node.props.label === "Attached projects")!.props.onPress();
   host.cursor = 0;

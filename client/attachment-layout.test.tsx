@@ -1,7 +1,7 @@
 import { isValidElement, type ReactElement } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
-const host = vi.hoisted(() => ({ state: [] as unknown[], cursor: 0, data: undefined as unknown }));
+const host = vi.hoisted(() => ({ state: [] as unknown[], cursor: 0, data: undefined as unknown, projectGroups: [] as { key: string; items: { kind: string; id: string; hostId: string; key: string }[] }[] }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -10,8 +10,8 @@ vi.mock("react", async (original) => ({
   },
 }));
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
-vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => vi.fn() }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", Icon: "Icon", useToast: () => ({ error: vi.fn() }) }));
+vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => vi.fn(), useProjects: () => host.projectGroups }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", Icon: "Icon", ProjectIcon: "ProjectIcon", useToast: () => ({ error: vi.fn() }) }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: host.data }),
   useQueryClient: () => ({}),
@@ -74,4 +74,16 @@ test("new and fork chat actions occupy equal-width footer columns", () => {
   expect(newChatColumn, "New Chat must fill one footer column").toBeDefined();
   expect(forkChatColumn, "Fork Chat must fill one footer column").toBeDefined();
   expect(newChatColumn).not.toBe(forkChatColumn);
+});
+
+test("project rows and attached folders draw Paseo's icon for a Paseo project, and the folder icon otherwise", () => {
+  const api = { kind: "project", id: "p-api", hostId: "h", key: "project:h:p-api" };
+  host.projectGroups = [{ key: "/repo/api", items: [api] }];
+  host.data = { links: [{ name: "api", path: "/repo/api" }, { name: "notes", path: "/repo/notes" }], attachedWorkspaces: [], suggestions: [{ name: "api", path: "/repo/api", activeAt: null, projectId: "p-api" }, { name: "gone", path: "/repo/gone", activeAt: null, projectId: "p-gone" }], workspaces: [] };
+  const nodes = render("projects");
+  expect(nodes.filter((node) => node.type === "ProjectIcon").map((node) => node.props.project)).toEqual([api]);
+  const rows = nodes.filter((node) => node.props.title === "api" || node.props.title === "gone");
+  expect(rows.find((row) => row.props.title === "api")!.props.leading.props).toEqual({ project: api, size: 16, displayName: "api" });
+  expect(rows.find((row) => row.props.title === "gone")!.props.leading).toBeUndefined();
+  host.projectGroups = [];
 });

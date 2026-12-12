@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { type FetchPreference, KNOWLEDGE_MAP_PARTS, type KnowledgeMapPart, MAX_CUSTOM_ROUTES, SYMBOL_LANGUAGES, type SymbolLanguage, type SnapshotSettings, snapshotSettings } from "../shared/contracts";
-import { memoriseStatusRpc } from "../shared/knowledge";
+import { memoriseStatusRpc, toolPolicyRpc } from "../shared/knowledge";
 import { errorText } from "./errors";
 import { memoriseNote } from "./memorise-note";
-import { TEXT } from "./parts/rules";
+import { textStyles } from "./parts/rules";
 import { keepsOpen, saveRowKey, withDraft, withoutError } from "./settings-drafts";
 import { tagsChanged } from "./tag-events";
+import { toolPolicyLines } from "./tool-policy-note";
 
 type NumberKey =
   | "knowledgeRecentTasks"
@@ -154,6 +155,9 @@ export function SnapshotSettingsScreen({ theme }: PluginSurfaceProps) {
   const memoriseStatus = useRpc(memoriseStatusRpc);
   const memorise = useQuery({ queryKey: ["contextualise", "knowledge", "memorise"], queryFn: () => memoriseStatus({}) });
   const note = memorise.data ? memoriseNote(memorise.data.state) : null;
+  const toolPolicy = useRpc(toolPolicyRpc);
+  const policy = useQuery({ queryKey: ["contextualise", "knowledge", "tool-policy"], queryFn: () => toolPolicy({}) });
+  const blockedLines = policy.data ? toolPolicyLines(policy.data.blocked) : [];
   const toast = useToast();
   const [drafts, setDrafts] = useState<Partial<Record<DraftKey, string>>>({});
   const [errors, setErrors] = useState<Partial<Record<DraftKey, string>>>({});
@@ -303,6 +307,12 @@ export function SnapshotSettingsScreen({ theme }: PluginSurfaceProps) {
             <SettingsRow label={note.text} />
           ) : null}
         </SettingsCard>
+        {/* Paseo's tool policy, set per provider in Paseo's settings, keeps these tools from chats. */}
+        {blockedLines.map((line) => (
+          <Text key={line} style={{ ...textStyles(theme.fontSize).note, color: theme.colors.foregroundMuted, paddingHorizontal: 4 }}>
+            {line}
+          </Text>
+        ))}
       </SettingsSection>
       <SettingsSection title="Tags and attachments">
         <SettingsCard>
@@ -350,7 +360,7 @@ export function SnapshotSettingsScreen({ theme }: PluginSurfaceProps) {
         title="More settings"
         trailing={
           <Pressable onPress={() => setMoreOpen(!moreShown)} hitSlop={10} accessibilityRole="button" accessibilityState={{ expanded: moreShown }} accessibilityLabel={moreShown ? "Hide more settings" : "Show more settings"}>
-            <Text style={{ ...TEXT.body, color: theme.colors.accent }}>{moreShown ? "Hide" : "Show"}</Text>
+            <Text style={{ ...textStyles(theme.fontSize).body, color: theme.colors.accent }}>{moreShown ? "Hide" : "Show"}</Text>
           </Pressable>
         }
       >

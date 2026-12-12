@@ -3,7 +3,7 @@ import { shortTimeAgo } from "../shared/time";
 
 type Choice = WorkspaceLinksPayload["workspaces"][number];
 type Attached = WorkspaceLinksPayload["attachedWorkspaces"][number];
-type Project = WorkspaceLinksPayload["suggestions"][number];
+type Project = Pick<WorkspaceLinksPayload["suggestions"][number], "name" | "path" | "activeAt">;
 
 // One Workspaces-tab row per workspace. A worktree attaches its own folder; a local workspace attaches
 // as a whole (no path), bringing the repositories its chats changed.

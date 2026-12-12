@@ -3,9 +3,9 @@ import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { PluginRpcContract } from "@getpaseo/plugin";
-import type { PluginHandlerContext, PluginHookRequests, PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginHookRequests, PluginServerContext, PluginSessionOpenCapabilities } from "@getpaseo/plugin/server";
 import { type SnapshotSettings, splitGlobs, type TagSummary } from "../../shared/contracts";
-import { areaRpc, browseKnowledgeRpc, fileEntriesRpc, knowledgeFilesRpc, knowledgeIntroRpc, describeProjectRpc, explainAreaRpc, fileConnectionsRpc, generateKnowledgeRpc, KIND_LABELS, knowledgeAgentsNowRpc, knowledgeChangesRpc, knowledgeOverviewRpc, knowledgePulseRpc, knowledgeUsageRpc, projectForWorkspaceRpc, listProjectsRpc, listTasksRpc, memoriseStatusRpc, pinEntryRpc, projectFactsRpc, readKnowledgeRpc, reindexRpc, searchKnowledgeAttachmentsRpc, searchKnowledgeRpc, setProjectEnabledRpc } from "../../shared/knowledge";
+import { areaRpc, browseKnowledgeRpc, fileEntriesRpc, knowledgeFilesRpc, knowledgeIntroRpc, describeProjectRpc, explainAreaRpc, fileConnectionsRpc, generateKnowledgeRpc, KIND_LABELS, knowledgeAgentsNowRpc, knowledgeChangesRpc, knowledgeOverviewRpc, knowledgePulseRpc, knowledgeUsageRpc, projectForWorkspaceRpc, listProjectsRpc, listTasksRpc, memoriseStatusRpc, pinEntryRpc, projectFactsRpc, readKnowledgeRpc, reindexRpc, searchKnowledgeAttachmentsRpc, searchKnowledgeRpc, setProjectEnabledRpc, toolPolicyRpc } from "../../shared/knowledge";
 import { addLinkRpc, LINK_WORKSPACE_ENV, newLinkedChatRpc, attachedFilesAvailableRpc, removeLinkRpc, searchAttachedFilesRpc, searchWorkspacesRpc, WORKSPACE_ATTACH_TOOL, WORKSPACE_GRANT_LABEL, workspaceFilesRpc, workspaceLinkCountRpc, type WorkspaceLinksPayload, workspaceLinksRpc } from "../../shared/linked-projects";
 import type { PaseoApi } from "../paseo-types";
 import { readAgent } from "../sources";
@@ -533,12 +533,25 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       }
     },
   };
-  // The SDK this plugin builds against (0.13) does not declare session_open's tools; Paseo 0.14 runs them.
+  // Paseo's tool policy per provider: this plugin's tools it blocked at that provider's last open, sorted.
+  const policyBlocked = new Map<string, string[]>();
+  const ownToolNames = () => new Set([projectAttachTool, workspaceAttachTool, ...historyTools(chatHistory), ...attachedHistoryTools(attachedHistory), ...workspaceHistoryTools(workspaceHistory), attachmentUpdatesTool].map((tool) => tool.name));
+  server.handle(toolPolicyRpc, async () => ({ blocked: [...policyBlocked].map(([provider, tools]) => ({ provider, tools })).sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0)) }));
+  // An older Paseo sends no capabilities: every tool is added, as before.
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     remember(paseo);
+    const capabilities = request.capabilities as PluginSessionOpenCapabilities | undefined;
+    if (capabilities) {
+      const own = ownToolNames();
+      const blocked = [...new Set(capabilities.disabledTools.filter((name) => own.has(name)))].sort();
+      if (blocked.length > 0) policyBlocked.set(request.provider, blocked);
+      else policyBlocked.delete(request.provider);
+    }
     if (isWorkerCwd(await deps.resolveRoot(), request.cwd)) return request;
     const opened = request as typeof request & { tools?: unknown[] };
-    const history = (await historyOn()) ? [...historyTools(chatHistory), ...attachedHistoryTools(attachedHistory), ...workspaceHistoryTools(workspaceHistory), attachmentUpdatesTool] : [];
+    if (capabilities?.tools === false) return request;
+    const allowed = (tool: { name: string }) => !capabilities?.disabledTools.includes(tool.name);
+    const history = (await historyOn()) ? [...historyTools(chatHistory), ...attachedHistoryTools(attachedHistory), ...workspaceHistoryTools(workspaceHistory), attachmentUpdatesTool].filter(allowed) : [];
     const measured = history.map((definition) => ({ ...definition, execute: async (input: never, context: never) => {
       const run = () => Promise.resolve((definition.execute as (input: never, context: never) => { text?: string; isError?: boolean } | Promise<{ text?: string; isError?: boolean }>)(input, context));
       const name = contextToolSchema.safeParse(definition.name);
@@ -546,7 +559,7 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
       const caller = context as { agent?: { id?: string; cwd?: string } };
       return deps.activity.observe(definition.name === "attachment_updates" ? "updates" : "history", name.data, caller.agent?.id ?? "unknown", input, run, (value) => ({ text: value.text ?? "", error: value.isError, empty: isEmptyResult(value) }));
     } }));
-    return { ...opened, tools: [...(opened.tools ?? []), projectAttachTool, workspaceAttachTool, ...measured] } as typeof request;
+    return { ...opened, tools: [...(opened.tools ?? []), ...[projectAttachTool, workspaceAttachTool].filter(allowed), ...measured] } as typeof request;
   });
 
   // Adds the project map and the read tools to every new agent in a git repository. Knowledge enriches
@@ -974,11 +987,11 @@ export function contributeKnowledge(server: PluginServerContext, deps: Knowledge
   const suggestionsFor = async (paseo: PaseoApi, agents: readonly ListedAgent[], workspace: { projectId: string }, folder: string, linked: ReadonlySet<string>) => {
     try {
       const home = await paseoHome();
-      const offered: { name: string; path: string; activeAt: string | null }[] = [];
+      const offered: { name: string; path: string; activeAt: string | null; projectId: string }[] = [];
       for (const project of await paseoProjects(paseo, agents)) {
         if (project.projectId === workspace.projectId) continue;
         const path = await attachableFolder(project.root, folder, false).catch(() => null);
-        if (path && !linked.has(path)) offered.push({ name: project.name, path, activeAt: project.activeAt });
+        if (path && !linked.has(path)) offered.push({ name: project.name, path, activeAt: project.activeAt, projectId: project.projectId });
       }
       // Two projects of one name are told apart by their folder.
       return offered.map((entry) => (offered.filter((other) => other.name === entry.name).length > 1 ? { ...entry, name: `${entry.name} (${entry.path})` } : entry));

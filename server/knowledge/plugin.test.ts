@@ -505,8 +505,8 @@ describe("contributeKnowledge", () => {
     for (const [name, handler] of rpcs) {
       // Linked projects are folder access, not knowledge, so they keep working while it is off.
       // Linked projects and chat history are not knowledge, so they keep working while it is off, and
-      // so does what a chat was given, which names its attached folders.
-      if (name === "knowledge.attach-search" || name === "knowledge.memorise-status" || name.startsWith("links.") || name.startsWith("history.") || name === "context.chat") continue;
+      // so does what a chat was given, which names its attached folders, and which of those tools a tool policy blocks.
+      if (name === "knowledge.attach-search" || name === "knowledge.memorise-status" || name.startsWith("links.") || name.startsWith("history.") || name === "context.chat" || name === "tools.policy") continue;
       await expect((handler as (input: unknown, context: unknown) => Promise<unknown>)({}, { paseo }), name).rejects.toThrow("Project knowledge is off. Turn it on in Settings > Contextualise.");
     }
     expect(await attach("")).toEqual({ items: [] });
@@ -833,6 +833,30 @@ describe("contributeKnowledge", () => {
       expect(made.config.systemPrompt).toContain("workspace_history_chats");
       expect(made.config.systemPrompt).not.toContain("could not list this workspace's other chats");
       expect(made.config.systemPrompt).not.toContain("No summary yet");
+    });
+
+    const openWith = async (provider: string, capabilities?: { tools: boolean; disabledTools: string[]; appendSystemPrompt: boolean; mcpServers: boolean }) => (await (before.get("agent.open.before") as (input: unknown, context: unknown) => Promise<{ tools: Tool[] }>)({ request: { agentId: "a1", workspaceId: "w1", provider, cwd: top, reason: "create", purpose: "interactive", env: {}, tools: [], mcpServers: {}, ...(capabilities ? { capabilities } : {}) } }, { paseo })).tools.map((entry) => entry.name);
+    const able = { tools: true, disabledTools: [] as string[], appendSystemPrompt: true, mcpServers: true };
+
+    it("adds no tools where Paseo cannot deliver them, and leaves out the ones its tool policy blocks", async () => {
+      const all = await openWith("claude");
+      expect(all).toContain("history_search");
+      expect(all).toContain("project_attach");
+      expect(await openWith("claude", able)).toEqual(all);
+      expect(await openWith("claude", { ...able, tools: false })).toEqual([]);
+      const blocked = await openWith("claude", { ...able, disabledTools: ["history_search", "project_attach", "some_other_tool"] });
+      expect(blocked).toEqual(all.filter((name) => name !== "history_search" && name !== "project_attach"));
+    });
+
+    it("remembers, per provider, which of its tools the tool policy blocked at the last open", async () => {
+      const policy = async () => (await call("tools.policy", {})) as { blocked: { provider: string; tools: string[] }[] };
+      expect((await policy()).blocked).toEqual([]);
+      await openWith("codex", { ...able, disabledTools: ["workspace_attach", "history_load", "not_ours"] });
+      await openWith("claude", { ...able, disabledTools: ["history_read"] });
+      expect((await policy()).blocked).toEqual([{ provider: "claude", tools: ["history_read"] }, { provider: "codex", tools: ["history_load", "workspace_attach"] }]);
+      await openWith("codex", able);
+      await openWith("claude");
+      expect((await policy()).blocked).toEqual([{ provider: "claude", tools: ["history_read"] }]);
     });
 
     it("leaves this plugin's worker tools and instructions untouched", async () => {
@@ -1176,9 +1200,9 @@ describe("contributeKnowledge", () => {
         );
         workspaceEntries.push({ id: "wp", workspaceDirectory: dirname(top), projectId: "p-parent" });
         const suggested = async () => ((await call("links.list", { workspaceId: "w1" })) as { suggestions: { name: string; path: string }[] }).suggestions;
-        expect(await suggested()).toEqual([{ name: "Backend", path: api, activeAt: null }, { name: "web2", path: web2, activeAt: null }]);
+        expect(await suggested()).toEqual([{ name: "Backend", path: api, activeAt: null, projectId: "p-api" }, { name: "web2", path: web2, activeAt: null, projectId: "p-web2" }]);
         await call("links.add", { workspaceId: "w1", path: api });
-        expect(await suggested()).toEqual([{ name: "web2", path: web2, activeAt: null }]);
+        expect(await suggested()).toEqual([{ name: "web2", path: web2, activeAt: null, projectId: "p-web2" }]);
       } finally {
         rmSync(old, { recursive: true, force: true });
         rmSync(worker, { recursive: true, force: true });

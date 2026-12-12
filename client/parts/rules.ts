@@ -22,6 +22,25 @@ export const TEXT = {
   // A tile's number, read at a glance.
   figure: { fontSize: 22, lineHeight: 28, fontWeight: "600" },
 } as const;
+type TextKind = keyof typeof TEXT;
+type FontSizes = NonNullable<PluginTheme["fontSize"]>;
+// Paseo's default size for each key of `theme.fontSize` (packages/app/src/styles/theme.ts FONT_SIZE).
+const PASEO_FONT_SIZE: Pick<FontSizes, "sm" | "base" | "lg" | "2xl" | "content"> = { sm: 12, base: 14, lg: 16, "2xl": 20, content: 15 };
+// The key of Paseo's scale each kind of text follows; prose is long reading text.
+const FONT_KEY: Record<TextKind, keyof typeof PASEO_FONT_SIZE> = { page: "2xl", title: "lg", heading: "lg", body: "base", prose: "content", note: "sm", figure: "2xl" };
+
+// Each kind of text at the user's font size: scaled by how far Paseo's size for its key moved from
+// Paseo's default, line height with it. Without `fontSize` (an older Paseo), exactly TEXT.
+export type TextStyles = Record<TextKind, { fontSize: number; lineHeight: number; fontWeight: "400" | "600" }>;
+export function textStyles(fontSize: PluginTheme["fontSize"]): TextStyles {
+  if (!fontSize) return TEXT;
+  const scaled = (kind: TextKind) => {
+    const ratio = fontSize[FONT_KEY[kind]] / PASEO_FONT_SIZE[FONT_KEY[kind]];
+    return { ...TEXT[kind], fontSize: Math.round(TEXT[kind].fontSize * ratio), lineHeight: Math.round(TEXT[kind].lineHeight * ratio) };
+  };
+  return Object.fromEntries((Object.keys(TEXT) as TextKind[]).map((kind) => [kind, scaled(kind)])) as TextStyles;
+}
+
 // Paseo's compact control height: search fields and buttons are never shorter.
 export const CONTROL_HEIGHT = 32;
 export const BAR_HEIGHT = 28;

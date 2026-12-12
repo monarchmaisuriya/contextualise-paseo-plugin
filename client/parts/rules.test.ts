@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { actionColor, emptyActions, HEADING_SPACE, metaPlacement, pageInset, rowBackground, rowFrame, searchWidth, segmentedScrolls, TEXT } from "./rules";
+import { actionColor, emptyActions, HEADING_SPACE, metaPlacement, pageInset, rowBackground, rowFrame, searchWidth, segmentedScrolls, TEXT, textStyles } from "./rules";
 
 const colors = { surface0: "s0", surface1: "s1", surface2: "s2", border: "b", foreground: "fg", foregroundMuted: "mu", accent: "ac", accentForeground: "af", statusSuccess: "ok", statusWarning: "wa", statusDanger: "da" };
 
@@ -73,4 +73,16 @@ test("destructive actions read in the danger color, others in the foreground", (
 test("an empty state offers at most two actions", () => {
   expect(emptyActions(undefined)).toEqual([]);
   expect(emptyActions(["a", "b", "c"])).toEqual(["a", "b"]);
+});
+
+test("text keeps today's sizes without a host font scale, and follows the user's sizes with one", () => {
+  expect(textStyles(undefined)).toBe(TEXT);
+  const paseoDefault = { sm: 12, base: 14, lg: 16, xl: 18, "2xl": 20, "3xl": 22, "4xl": 26, content: 15, code: 12 };
+  expect(textStyles(paseoDefault)).toEqual(TEXT);
+  const larger = textStyles({ ...paseoDefault, sm: 14, base: 16, lg: 18, "2xl": 23, content: 17 });
+  expect(larger.body).toEqual({ fontSize: 16, lineHeight: 23, fontWeight: "400" });
+  expect(larger.note).toEqual({ fontSize: 14, lineHeight: 21, fontWeight: "400" });
+  expect(larger.heading).toEqual({ fontSize: 17, lineHeight: 23, fontWeight: "600" });
+  expect(larger.prose).toEqual({ fontSize: 17, lineHeight: 24, fontWeight: "400" });
+  expect(larger.figure).toEqual({ fontSize: 25, lineHeight: 32, fontWeight: "600" });
 });

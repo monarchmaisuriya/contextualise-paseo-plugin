@@ -1,5 +1,5 @@
 import { type PluginScreenProps, type PluginWorkspacePanelProps, useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -7,6 +7,7 @@ import { snapshotSettings } from "../shared/contracts";
 import { BRIEF_ID, describeProjectRpc, explainAreaRpc, fileConnectionsRpc, generateKnowledgeRpc, type KnowledgeKind, knowledgeIntroRpc, knowledgeOverviewRpc, knowledgeUsageRpc, listProjectsRpc, listTasksRpc, pinEntryRpc, type Project, projectForWorkspaceRpc, readKnowledgeRpc, reindexRpc, type SearchHit, searchKnowledgeRpc, setProjectEnabledRpc } from "../shared/knowledge";
 import { errorText } from "./errors";
 import { ICONS } from "./icons";
+import { useProjectRefs } from "./project-refs";
 import { ActionSheet, ago, Button, IconButton, ListRow, Page, plural, Prose, ReaderSheet, SearchField, SectionHeader, Segmented, StateView, type Styles, useActionSheet, usePagedList, useStyles } from "./kit";
 import { KindFiles, type Pins } from "./knowledge/files";
 import { descriptionExcerpt, entryMeta, glanceLine, readerBody } from "./knowledge/text";
@@ -219,10 +220,11 @@ function ProjectDetails({ project, styles }: { project: Project; styles: Styles 
 // Project knowledge for one project: what it is, what agents get, and its documents, code, and past
 // work to search and read. On the global screen the user picks the project, remembered for its host; a
 // workspace tab passes its own as `fixedRepoKey`.
-export function KnowledgeView(props: ({ fixedRepoKey: string } | { hostId: string; initialRepoKey?: string }) & { styles: Styles; navigation: Navigation; wide?: boolean }) {
+export function KnowledgeView(props: ({ fixedRepoKey: string } | { hostId: string; initialRepoKey?: string }) & { styles: Styles; navigation: Navigation; wide?: boolean; projectsHostId?: string }) {
   const { styles, navigation } = props;
   const fixedRepoKey = "fixedRepoKey" in props ? props.fixedRepoKey : undefined;
   const hostId = "hostId" in props ? props.hostId : null;
+  const paseoProjects = useProjectRefs(props.projectsHostId ?? hostId ?? undefined);
   const listProjects = useRpc(listProjectsRpc);
   const projects = useQuery({ queryKey: PROJECTS_QUERY, queryFn: () => listProjects({}), refetchInterval: (query) => {
       const listed = query.state.data?.projects ?? [];
@@ -334,6 +336,8 @@ export function KnowledgeView(props: ({ fixedRepoKey: string } | { hostId: strin
   const readLine = !project.enabled ? "Off: new agents here start without it" : project.indexing ? "Reading the project…" : "";
   const named = (candidate: Project) => (all.filter((other) => other.name === candidate.name).length > 1 ? `${candidate.name} (${candidate.repoKey})` : candidate.name);
   const generation = project.generation;
+  // Paseo's own icon when its project is rooted at this project's folder.
+  const projectRef = paseoProjects.byFolder.get(project.top);
   const choosable = canPick;
   const memorise = note ? <Text style={[styles.note, pad]}>{`${note.text}${note.command ? ` Run: ${note.command}` : ""}`}</Text> : null;
 
@@ -342,6 +346,7 @@ export function KnowledgeView(props: ({ fixedRepoKey: string } | { hostId: strin
     <View style={{ gap: 4, paddingHorizontal: 12 }}>
       <View style={styles.row}>
         <Pressable style={[styles.inline, { flexShrink: 1 }]} disabled={!choosable} onPress={() => setChoosing(true)} accessibilityRole={choosable ? "button" : "header"} accessibilityLabel={choosable ? `Project ${project.name}; choose another of ${all.length}` : project.name}>
+          {projectRef ? <ProjectIcon project={projectRef} size={20} displayName={project.name} /> : null}
           <Text style={[styles.page, { flexShrink: 1 }]} numberOfLines={1}>
             {project.name}
           </Text>
@@ -440,7 +445,7 @@ export function KnowledgeScreen({ theme, layout, host, params, navigation }: Plu
 // belongs to (worktrees and subfolders included), and the view shows that one, with no chooser.
 // The tab can be narrow when split, and panels are told only whether the window is compact, so it
 // always uses the phone layout.
-export function WorkspaceKnowledgePanel({ theme, workspaceId, navigation }: PluginWorkspacePanelProps) {
+export function WorkspaceKnowledgePanel({ theme, host, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const styles = useStyles(theme, true);
   const [attached, setAttached] = useState(false);
   useEffect(() => setAttached(false), [workspaceId]);
@@ -449,13 +454,13 @@ export function WorkspaceKnowledgePanel({ theme, workspaceId, navigation }: Plug
       {/* Attached projects are folder access, not only knowledge, so they show while knowledge is off. */}
       <Button label={attached ? "Back to knowledge" : "Attached projects"} onPress={() => setAttached(!attached)} styles={styles} />
       {attached ? <><SectionHeader label="Attached projects" styles={styles} /><LinkedProjects key={workspaceId} workspaceId={workspaceId} styles={styles} openAgent={(agentId) => navigation?.openAgent({ agentId })} /></> : <KnowledgeOn styles={styles}>
-        <WorkspaceProject workspaceId={workspaceId} navigation={navigation} styles={styles} />
+        <WorkspaceProject workspaceId={workspaceId} hostId={host.id} navigation={navigation} styles={styles} />
       </KnowledgeOn>}
     </Page>
   );
 }
 
-function WorkspaceProject({ workspaceId, navigation, styles }: { workspaceId: string; navigation: Navigation; styles: Styles }) {
+function WorkspaceProject({ workspaceId, hostId, navigation, styles }: { workspaceId: string; hostId: string; navigation: Navigation; styles: Styles }) {
   const projectFor = useRpc(projectForWorkspaceRpc);
   const owner = useQuery({ queryKey: ["contextualise", "knowledge", "project-for", workspaceId], queryFn: () => projectFor({ workspaceId }) });
   return (
@@ -463,7 +468,7 @@ function WorkspaceProject({ workspaceId, navigation, styles }: { workspaceId: st
       {owner.error ? <StateView state="error" text={errorText(owner.error)} styles={styles} /> : null}
       {owner.isPending ? <StateView state="loading" styles={styles} /> : null}
       {owner.data && owner.data.repoKey === null ? <StateView state="empty" text="This folder gets no project knowledge (it is your home folder, a drive root, or plugin data)." styles={styles} /> : null}
-      {owner.data?.repoKey ? <KnowledgeView styles={styles} navigation={navigation} fixedRepoKey={owner.data.repoKey} /> : null}
+      {owner.data?.repoKey ? <KnowledgeView styles={styles} navigation={navigation} fixedRepoKey={owner.data.repoKey} projectsHostId={hostId} /> : null}
     </>
   );
 }
