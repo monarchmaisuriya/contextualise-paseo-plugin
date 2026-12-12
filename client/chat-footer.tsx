@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { chatContextRpc } from "../shared/context";
 import { CONTEXT_FOOTER_DISMISSED_KEY, chatContextLine, chatContextScreen, contextFooterShown, FOOTER_INSET } from "./chat-footer-text";
-import { TEXT } from "./parts/rules";
+import { textStyles } from "./parts/rules";
 
 // One line at the end of a chat, once its turn has finished, and only when the chat is missing part of what Contextualise
 // meant to give it (chatContextGaps). A tap opens the project's knowledge, or lists the attached folders in place; ×
@@ -40,7 +40,7 @@ export function ChatContextFooter({ agentId, theme, openScreen }: PluginChatFoot
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Pressable style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }} onPress={() => (screen ? openScreen(screen) : setOpen(!open))} accessibilityRole="button" accessibilityLabel={screen ? `${line}. Open project knowledge` : `${line}. ${open ? "Hide" : "Show"} the folders this chat got`} hitSlop={6}>
             <Icon name="Layers" size={15} color={muted} />
-            <Text style={{ ...TEXT.note, flex: 1, minWidth: 0, color: muted }} numberOfLines={1}>
+            <Text style={{ ...textStyles(theme.fontSize).note, flex: 1, minWidth: 0, color: muted }} numberOfLines={1}>
               <Text style={{ color: theme.colors.foreground }}>Context</Text>
               {line.replace(/^Context:/, " ·")}
             </Text>
@@ -50,7 +50,7 @@ export function ChatContextFooter({ agentId, theme, openScreen }: PluginChatFoot
             <Icon name="X" size={15} color={muted} />
           </Pressable>
         </View>
-        {open && !screen ? <Text style={{ ...TEXT.note, color: muted, paddingLeft: 23 }}>{context.folders.length > 0 ? `Given: ${context.folders.join(", ")}` : "No attached folders were given."}</Text> : null}
+        {open && !screen ? <Text style={{ ...textStyles(theme.fontSize).note, color: muted, paddingLeft: 23 }}>{context.folders.length > 0 ? `Given: ${context.folders.join(", ")}` : "No attached folders were given."}</Text> : null}
       </View>
     </View>
   );

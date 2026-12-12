@@ -1,8 +1,8 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import type { PluginAttachmentItem } from "@getpaseo/plugin";
-import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, ProjectIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Text, View } from "react-native";
 import { addLinkRpc, mentionPath, newLinkedChatRpc, removeLinkRpc, workspaceFilesRpc, workspaceLinksRpc } from "../shared/linked-projects";
 import { type AttachTab, attachTabs, shownTab } from "./attach-tabs";
@@ -11,6 +11,7 @@ import { ICONS } from "./icons";
 import { Button, IconButton, ListRow, SearchField, Segmented, StateView, type Styles } from "./kit";
 import { broughtLine, projectMeta, workspaceRows } from "./workspace-rows";
 import { ChatAttachments } from "./chat-attachments";
+import { useProjectRefs } from "./project-refs";
 
 export const linksQuery = (workspaceId: string) => ["contextualise", "links", workspaceId];
 // Rows drawn at first; scrolling near the end of the list draws this many more.
@@ -50,6 +51,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
   const add = useRpc(addLinkRpc);
   const remove = useRpc(removeLinkRpc);
   const newChat = useRpc(newLinkedChatRpc);
+  const projects = useProjectRefs(hostId);
   const [search, setSearch] = useState("");
   const [chosen, setTab] = useState<AttachTab>(lastTab);
   const [shown, setShown] = useState(PAGE);
@@ -86,14 +88,15 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
   const has = (...texts: (string | null)[]) => words === "" || texts.some((text) => text?.toLowerCase().includes(words));
   // One row shape for both tabs: a project by its folder; a workspace by its title (a local one is
   // attached as a whole, with no path).
-  const rows: { key: string; title: string; meta: string; path?: string; attachedWorkspaceId?: string }[] =
-    tab === "projects" ? (data?.suggestions ?? []).filter((found) => has(found.name, found.path)).map((found) => ({ key: found.path, title: found.name, meta: projectMeta(found), path: found.path })) : workspaceRows(data?.workspaces ?? [], has);
+  const rows: { key: string; title: string; meta: string; path?: string; attachedWorkspaceId?: string; projectId?: string }[] =
+    tab === "projects" ? (data?.suggestions ?? []).filter((found) => has(found.name, found.path)).map((found) => ({ key: found.path, title: found.name, meta: projectMeta(found), path: found.path, projectId: found.projectId })) : workspaceRows(data?.workspaces ?? [], has);
   const folder = typedFolder(search);
   const attach = (path: string | undefined, attachedWorkspaceId?: string) => change.mutate(() => add({ workspaceId, ...(path ? { path } : {}), ...(attachedWorkspaceId ? { attachedWorkspaceId } : {}) }));
-  // Attached rows stand out: a fill and an icon in the accent color.
-  const attachedRow = (key: string, icon: string, title: string, line: string, onRemove: () => void) => (
+  // Attached rows stand out: a fill and an icon in the accent color, or Paseo's icon for a folder that is one of its projects.
+  const projectIcon = (ref: ReturnType<typeof projects.byId.get>, name: string) => (ref ? <ProjectIcon project={ref} size={16} displayName={name} /> : undefined);
+  const attachedRow = (key: string, icon: string, title: string, line: string, onRemove: () => void, leading?: ReactNode) => (
     <View key={key} style={[styles.row, { paddingVertical: 6, paddingLeft: 12, paddingRight: 4, borderRadius: 8, backgroundColor: styles.colors.surface2 }]}>
-      <Icon name={icon} size={16} color={styles.colors.accent} />
+      {leading ?? <Icon name={icon} size={16} color={styles.colors.accent} />}
       <View style={styles.grow}>
         <Text style={styles.body} numberOfLines={1}>
           {title}
@@ -112,7 +115,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
       {attachedCount ? (
         <View style={{ gap: 4 }}>
           <Text style={styles.heading}>{`Attached ${attachedCount}`}</Text>
-          {links.map((link) => attachedRow(link.path, ICONS.attached, link.name, link.path, () => change.mutate(() => remove({ workspaceId, path: link.path }))))}
+          {links.map((link) => attachedRow(link.path, ICONS.attached, link.name, link.path, () => change.mutate(() => remove({ workspaceId, path: link.path })), projectIcon(projects.byFolder.get(link.path), link.name)))}
           {attachedWorkspaces.map((entry) => attachedRow(entry.workspaceId, ICONS.workspace, entry.name, broughtLine(entry), () => change.mutate(() => remove({ workspaceId, attachedWorkspaceId: entry.workspaceId }))))}
         </View>
       ) : null}
@@ -144,7 +147,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
           >
             {folder && !rows.some((row) => row.path === folder) ? <ListRow title={`Attach folder ${folder}`} icon={ICONS.attach} onPress={() => attach(folder)} disabled={change.isPending} styles={styles} /> : null}
             {rows.slice(0, shown).map((row) => (
-              <ListRow key={row.key} title={row.title} meta={row.meta} icon={tab === "projects" ? ICONS.attach : ICONS.workspace} onPress={() => attach(row.path, row.attachedWorkspaceId)} disabled={change.isPending} accessibilityLabel={`Attach ${row.title}`} styles={styles} />
+              <ListRow key={row.key} title={row.title} meta={row.meta} icon={tab === "projects" ? ICONS.attach : ICONS.workspace} leading={row.projectId ? projectIcon(projects.byId.get(row.projectId), row.title) : undefined} onPress={() => attach(row.path, row.attachedWorkspaceId)} disabled={change.isPending} accessibilityLabel={`Attach ${row.title}`} styles={styles} />
             ))}
             {rows.length === 0 && !folder && data ? <Text style={[styles.note, { paddingHorizontal: 12, paddingVertical: 8 }]}>{words ? `No ${noun} matches "${search.trim()}"` : `No other ${noun}s`}</Text> : null}
           </ScrollView>

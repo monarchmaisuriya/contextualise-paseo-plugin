@@ -36,7 +36,7 @@ export const workspaceLinksSchema = z.object({
   // Every Paseo project with a workspace, by its own folder, to pick from when adding.
   // Each newest first, with `activeAt` (ISO, or null): when it was last active, the time it is ordered
   // by (its newest chat, else Paseo's own activity or creation time).
-  suggestions: z.array(z.object({ name: z.string(), path: z.string(), activeAt: z.string().nullable() })),
+  suggestions: z.array(z.object({ name: z.string(), path: z.string(), activeAt: z.string().nullable(), projectId: z.string() })),
   // Every other Paseo workspace not attached yet, one row each: a worktree attaches its own folder (the
   // link lapses with it); a local workspace attaches as a whole, and `repositories` is what it brings
   // here now. Both lapse with their workspace.

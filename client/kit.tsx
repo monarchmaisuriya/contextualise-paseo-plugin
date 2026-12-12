@@ -4,7 +4,7 @@ import { type QueryKey, useInfiniteQuery, useMutation, useQueryClient } from "@t
 import { useMemo } from "react";
 import type { TagSummary } from "../shared/contracts";
 import { errorText } from "./errors";
-import { pageInset, TEXT } from "./parts/rules";
+import { pageInset, textStyles } from "./parts/rules";
 import { plural } from "./plural";
 import { tagsChanged } from "./tag-events";
 
@@ -14,43 +14,43 @@ export type Theme = PluginScreenProps["theme"];
 // Text styles by kind (rules.ts TEXT), never by size: a screen says what a line is, and its size,
 // weight, and line height follow. `muted` is body text with nothing to act on (an empty state).
 export function useStyles(theme: Theme, compact: boolean) {
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const text = textStyles(theme.fontSize);
+    return {
       compact,
-      page: { ...TEXT.page, color: theme.colors.foreground },
-      title: { ...TEXT.title, color: theme.colors.foreground },
-      heading: { ...TEXT.heading, color: theme.colors.foreground },
+      page: { ...text.page, color: theme.colors.foreground },
+      title: { ...text.title, color: theme.colors.foreground },
+      heading: { ...text.heading, color: theme.colors.foreground },
       // A heading's count, quieter than the heading it follows.
-      count: { ...TEXT.body, color: theme.colors.foregroundMuted },
-      body: { ...TEXT.body, color: theme.colors.foreground },
-      muted: { ...TEXT.body, color: theme.colors.foregroundMuted },
-      prose: { ...TEXT.prose, color: theme.colors.foreground },
-      note: { ...TEXT.note, color: theme.colors.foregroundMuted },
-      danger: { ...TEXT.note, color: theme.colors.statusDanger },
+      count: { ...text.body, color: theme.colors.foregroundMuted },
+      body: { ...text.body, color: theme.colors.foreground },
+      muted: { ...text.body, color: theme.colors.foregroundMuted },
+      prose: { ...text.prose, color: theme.colors.foreground },
+      note: { ...text.note, color: theme.colors.foregroundMuted },
+      danger: { ...text.note, color: theme.colors.statusDanger },
       screen: { flex: 1, backgroundColor: theme.colors.surface0 },
       content: { padding: pageInset(compact), gap: 8, width: "100%" as const },
       // Something to look at again, not an error: a stale source, an unfinished task.
-      link: { ...TEXT.body, color: theme.colors.accent },
+      link: { ...text.body, color: theme.colors.accent },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
       wrap: { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 6 },
       grow: { flex: 1, minWidth: 0 },
-      input: { flex: 1, minWidth: 120, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6, fontSize: TEXT.body.fontSize, color: theme.colors.foreground, backgroundColor: theme.colors.surface1 },
+      input: { flex: 1, minWidth: 120, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6, fontSize: text.body.fontSize, color: theme.colors.foreground, backgroundColor: theme.colors.surface1 },
       button: { height: 32, paddingHorizontal: 12, borderRadius: 12, justifyContent: "center" as const, backgroundColor: theme.colors.accent },
-      buttonText: { ...TEXT.body, color: theme.colors.accentForeground },
+      buttonText: { ...text.body, color: theme.colors.accentForeground },
       ghost: { height: 32, paddingHorizontal: 12, borderRadius: 12, justifyContent: "center" as const },
-      ghostText: { ...TEXT.body, color: theme.colors.foreground },
+      ghostText: { ...text.body, color: theme.colors.foreground },
       // Chips show state without accent: outlined when off, a quiet fill when on.
       chip: { height: 28, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: theme.colors.border },
       chipOn: { height: 28, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface2 },
-      chipText: { ...TEXT.body, color: theme.colors.foregroundMuted },
-      chipOnText: { ...TEXT.body, color: theme.colors.foreground },
+      chipText: { ...text.body, color: theme.colors.foregroundMuted },
+      chipOnText: { ...text.body, color: theme.colors.foreground },
       iconButton: { width: 32, height: 32, borderRadius: 8, alignItems: "center" as const, justifyContent: "center" as const },
       inline: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
       // Icon colors: icons take a color value, not a text style.
       colors: theme.colors,
-    }),
-    [theme, compact],
-  );
+    };
+  }, [theme, compact]);
 }
 export type Styles = ReturnType<typeof useStyles>;
 

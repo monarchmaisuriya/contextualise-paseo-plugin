@@ -2,6 +2,13 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.43.0] - 2026-12-12
+
+- Chats only get the chat-history and attach tools that Paseo can actually give them. A chat whose provider cannot take plugin tools gets none, and a tool you blocked in Paseo's tool policy for a provider is left out of that provider's chats.
+- Settings > Contextualise shows a muted line, for example "Blocked by tool policy for claude: history_read", for each provider whose tool policy blocks some of Contextualise's tools. Nothing shows when none are blocked.
+- Project knowledge shows Paseo's own project icon next to the project's name. The Attached panel shows it on project rows and on attached folders that are Paseo projects.
+- Contextualise's screens, rows and notes follow the font size you set in Paseo's appearance settings.
+
 ## [0.42.0] - 2026-12-12
 
 - Requires Paseo 0.21.1 or later on the daemon and app, and builds against `@getpaseo/plugin` 0.21.1. Paseo 0.20 daemons and apps no longer load this version; update Paseo first.

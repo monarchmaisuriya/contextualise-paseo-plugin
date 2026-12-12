@@ -22,6 +22,8 @@ export interface ListRowProps {
   title: string;
   meta?: string;
   icon?: string;
+  // Drawn in place of `icon`: Paseo's own icon for a project the row names.
+  leading?: ReactNode;
   // One control beside the row, outside its pressable area so it presses on its own.
   trailing?: ReactNode;
   onPress?(): void;
@@ -32,7 +34,7 @@ export interface ListRowProps {
   styles: Styles;
 }
 
-export function ListRow({ title, meta, icon, trailing, onPress, selected = false, disabled = false, danger = false, accessibilityLabel, styles }: ListRowProps) {
+export function ListRow({ title, meta, icon, leading, trailing, onPress, selected = false, disabled = false, danger = false, accessibilityLabel, styles }: ListRowProps) {
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   const below = metaPlacement(styles.compact) === "below";
@@ -49,7 +51,7 @@ export function ListRow({ title, meta, icon, trailing, onPress, selected = false
   ) : null;
   const body = (
     <>
-      {icon ? <Icon name={icon} size={16} color={danger ? titleColor : styles.colors.foregroundMuted} /> : null}
+      {leading ?? (icon ? <Icon name={icon} size={16} color={danger ? titleColor : styles.colors.foregroundMuted} /> : null)}
       {below ? (
         <View style={styles.grow}>
           {titleText}
