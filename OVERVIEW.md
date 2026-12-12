@@ -36,7 +36,7 @@ Workspace context is loaded on demand: chats can find other chats in the same wo
 
 ## Attaching context
 
-Contextualise adds five attachment sources (Tag appears while tags are on), on Paseo 0.20.2 or newer:
+Contextualise adds five attachment sources (Tag appears while tags are on), on Paseo 0.21.1 or newer:
 
 - **Tag**: the tag's workspaces, links, and each tagged agent's most recent turns.
 - **Chat**: one agent's most recent turns, from any workspace or provider. Clicking the attachment opens that agent.
@@ -69,4 +69,4 @@ Settings > Contextualise has six sections:
 
 Invalid settings stop attachments and fetches with an error until they are fixed or reset. Secret redaction cannot be switched off.
 
-Tags are per host. Requires Paseo 0.20.2.
+Tags are per host. Requires Paseo 0.21.1.

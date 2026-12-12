@@ -1,17 +1,17 @@
 <img src="contextualise.png" width="96" alt="Contextualise logo">
 
-Requires Paseo 0.20.2 or later on the daemon and app. Development contracts are pinned to SDK 0.20.2; stored knowledge and access behavior are unchanged.
+Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.21.1; stored knowledge and access behavior are unchanged.
 
 # contextualise
 
 A [Paseo](https://paseo.sh) plugin that gives every agent searchable knowledge of its repository (architecture docs, conventions, ADRs, code symbols, and the tasks agents finished there), tags agents across workspaces and providers, fetches Jira, Sentry, Slack, and Notion items into tags, and attaches context to a prompt: a whole tag, another agent's conversation, terminal output, or a piece of project knowledge.
 
-Requires Paseo 0.20.2 or newer.
+Requires Paseo 0.21.1 or newer.
 
 ## Install
 
 ```bash
-paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.41.4
+paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.42.0
 ```
 
 ## Tags
