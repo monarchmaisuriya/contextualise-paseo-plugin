@@ -3,11 +3,9 @@
   "name": "Contextualise",
   "icon": "contextualise.png",
   "media": [
-    "assets/tags-screen.png",
-    "assets/tags-pill.png",
     "assets/attach-agent.png"
   ],
-  "description": "Shared project knowledge for Paseo agents (docs, conventions, ADRs, code symbols, finished tasks), plus tags across workspaces and providers, Jira, Sentry, Slack, and Notion items, and attachments for any prompt.",
+  "description": "Attach other chats, workspaces, and terminal output to any prompt, link workspaces so new chats can edit them, and let chats recover their own history word for word.",
   "requirements": {
     "paseo": ">=0.21.1"
   },

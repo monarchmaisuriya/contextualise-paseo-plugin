@@ -9,7 +9,7 @@ import { type AttachTab, attachTabs, shownTab } from "./attach-tabs";
 import { errorText } from "./errors";
 import { ICONS } from "./icons";
 import { Button, IconButton, ListRow, SearchField, Segmented, StateView, type Styles } from "./kit";
-import { broughtLine, projectMeta, workspaceRows } from "./workspace-rows";
+import { broughtLine, workspaceRows } from "./workspace-rows";
 import { ChatAttachments } from "./chat-attachments";
 import { useProjectRefs } from "./project-refs";
 
@@ -35,10 +35,7 @@ function linksChanged(): void {
 }
 
 // The tab last chosen, kept while the app runs, so the popover opens where M left it.
-let lastTab: AttachTab = "projects";
-
-// What was typed is a folder, not a search: it starts like a path.
-const typedFolder = (text: string) => (/^[~/.]/.test(text.trim()) ? text.trim() : null);
+let lastTab: AttachTab = "workspaces";
 
 // One workspace's attached projects: the folders every new Claude, Codex, or OpenCode chat in it can read and
 // edit. Used by the composer pill's popover (with `agentId`, so it can start chats like that one) and
@@ -86,11 +83,8 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
   const tab = shownTab(chosen, attachedCount, canAttachChat);
   const words = search.trim().toLowerCase();
   const has = (...texts: (string | null)[]) => words === "" || texts.some((text) => text?.toLowerCase().includes(words));
-  // One row shape for both tabs: a project by its folder; a workspace by its title (a local one is
-  // attached as a whole, with no path).
-  const rows: { key: string; title: string; meta: string; path?: string; attachedWorkspaceId?: string; projectId?: string }[] =
-    tab === "projects" ? (data?.suggestions ?? []).filter((found) => has(found.name, found.path)).map((found) => ({ key: found.path, title: found.name, meta: projectMeta(found), path: found.path, projectId: found.projectId })) : workspaceRows(data?.workspaces ?? [], has);
-  const folder = typedFolder(search);
+  // A workspace by its title; a local one is attached as a whole, with no path.
+  const rows = workspaceRows(data?.workspaces ?? [], has);
   const attach = (path: string | undefined, attachedWorkspaceId?: string) => change.mutate(() => add({ workspaceId, ...(path ? { path } : {}), ...(attachedWorkspaceId ? { attachedWorkspaceId } : {}) }));
   // Attached rows stand out: a fill and an icon in the accent color, or Paseo's icon for a folder that is one of its projects.
   const projectIcon = (ref: ReturnType<typeof projects.byId.get>, name: string) => (ref ? <ProjectIcon project={ref} size={16} displayName={name} /> : undefined);
@@ -108,7 +102,6 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
       <IconButton icon={ICONS.close} label={`Remove ${title} from this workspace`} onPress={onRemove} disabled={change.isPending} styles={styles} />
     </View>
   );
-  const noun = tab === "projects" ? "project" : "workspace";
   return (
     <View style={{ width: "100%", gap: 8 }}>
       {query.error ? <StateView state="error" text={`Could not load attached projects: ${errorText(query.error)}`} styles={styles} /> : null}
@@ -136,7 +129,7 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
         <ProjectFiles workspaceId={workspaceId} attached={attachedFolders} styles={styles} />
       ) : (
         <>
-          <SearchField value={search} onChange={searchFor} placeholder={`Attach a ${noun}, or type a folder path`} label={`${noun} to attach`} styles={styles} />
+          <SearchField value={search} onChange={searchFor} placeholder="Attach a workspace" label="Workspace to attach" styles={styles} />
           <ScrollView
             style={{ flex: 1, minHeight: 0 }}
             keyboardShouldPersistTaps="handled"
@@ -145,11 +138,10 @@ export function LinkedProjects({ workspaceId, agentId, hostId, styles, openAgent
               if (shown < rows.length && layoutMeasurement.height + contentOffset.y >= contentSize.height - NEAR_END) setShown(shown + PAGE);
             }}
           >
-            {folder && !rows.some((row) => row.path === folder) ? <ListRow title={`Attach folder ${folder}`} icon={ICONS.attach} onPress={() => attach(folder)} disabled={change.isPending} styles={styles} /> : null}
             {rows.slice(0, shown).map((row) => (
-              <ListRow key={row.key} title={row.title} meta={row.meta} icon={tab === "projects" ? ICONS.attach : ICONS.workspace} leading={row.projectId ? projectIcon(projects.byId.get(row.projectId), row.title) : undefined} onPress={() => attach(row.path, row.attachedWorkspaceId)} disabled={change.isPending} accessibilityLabel={`Attach ${row.title}`} styles={styles} />
+              <ListRow key={row.key} title={row.title} meta={row.meta} icon={ICONS.workspace} onPress={() => attach(row.path, row.attachedWorkspaceId)} disabled={change.isPending} accessibilityLabel={`Attach ${row.title}`} styles={styles} />
             ))}
-            {rows.length === 0 && !folder && data ? <Text style={[styles.note, { paddingHorizontal: 12, paddingVertical: 8 }]}>{words ? `No ${noun} matches "${search.trim()}"` : `No other ${noun}s`}</Text> : null}
+            {rows.length === 0 && data ? <Text style={[styles.note, { paddingHorizontal: 12, paddingVertical: 8 }]}>{words ? `No workspace matches "${search.trim()}"` : "No other workspaces"}</Text> : null}
           </ScrollView>
         </>
       )}

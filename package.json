@@ -1,7 +1,7 @@
 {
   "name": "contextualise",
   "private": true,
-  "version": "0.43.0",
+  "version": "0.44.0",
   "files": [
     "paseo-plugin.json",
     "contextualise.png",
@@ -12,7 +12,6 @@
     "CREDITS.md",
     "index.client.tsx",
     "index.server.ts",
-    "grammars/",
     "client/",
     "server/",
     "shared/",
@@ -34,9 +33,5 @@
     "vitest": "^3.2.7",
     "zod": "^4.4.3"
   },
-  "description": "Shared project knowledge for Paseo agents (docs, conventions, ADRs, code symbols, finished tasks), plus tags across workspaces and providers, Jira, Sentry, Slack, and Notion items, and attachments for any prompt.",
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "web-tree-sitter": "0.25.10"
-  }
+  "description": "Attach other chats, workspaces, and terminal output to any prompt, link workspaces so new chats can edit them, and let chats recover their own history word for word."
 }

@@ -1,19 +1,19 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import type { FetchProvider, Route } from "../shared/contracts";
 import type { PaseoApi } from "./paseo-types";
-import { FETCH_OUTPUT_SCHEMA } from "./vendor-fetch";
+
+// The providers a helper agent may run on: both can be kept to text only.
+export type HelperProvider = "claude" | "codex";
 
 // How each provider's worker is locked down (checked live). Claude: built-in tools and Paseo's own
 // tool server are disallowed outright, and in mode "default" every MCP tool call asks. Codex: mode
 // "auto" with a read-only sandbox and web search off; every MCP tool its server does not mark
-// read-only asks. Either way the plugin's permission hook allows only the
-// route's named read tools and denies the rest.
+// read-only asks.
 const BLOCKED_TOOLS = [
   "Bash", "BashOutput", "KillShell", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS",
   "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "Skill", "SlashCommand", "mcp__paseo",
 ];
-export const LOCKDOWN: Record<FetchProvider, { modeId: string; options: Record<string, unknown> }> = {
+export const LOCKDOWN: Record<HelperProvider, { modeId: string; options: Record<string, unknown> }> = {
   claude: { modeId: "default", options: { disallowedTools: BLOCKED_TOOLS, settings: { permissions: { deny: BLOCKED_TOOLS } } } },
   // Paseo accepts only auto, auto-review, and full-access for Codex; "auto" with a read-only sandbox
   // still asks before every MCP tool not marked read-only (checked live).
@@ -25,10 +25,10 @@ export const LOCKDOWN: Record<FetchProvider, { modeId: string; options: Record<s
 // every MCP server in M's Claude config into each session: on M's machine 77k tokens before the prompt,
 // together with what other plugins add. Claude text workers start without CLAUDE.md, and in strict MCP
 // mode, so of M's configured servers none load. Other plugins skip workers folders themselves. Codex
-// workers are unchanged. Fetch workers keep M's servers: their routes read through them.
-const TEXT_ONLY_ENV: Record<FetchProvider, Record<string, string>> = { claude: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }, codex: {} };
-const TEXT_ONLY_OPTIONS: Record<FetchProvider, Record<string, unknown>> = { claude: { extraArgs: { "strict-mcp-config": null } }, codex: {} };
-export function textOnlyLaunch(provider: FetchProvider): { modeId: string; options: Record<string, unknown>; env: Record<string, string> } {
+// workers are unchanged.
+const TEXT_ONLY_ENV: Record<HelperProvider, Record<string, string>> = { claude: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }, codex: {} };
+const TEXT_ONLY_OPTIONS: Record<HelperProvider, Record<string, unknown>> = { claude: { extraArgs: { "strict-mcp-config": null } }, codex: {} };
+export function textOnlyLaunch(provider: HelperProvider): { modeId: string; options: Record<string, unknown>; env: Record<string, string> } {
   const { modeId, options } = LOCKDOWN[provider];
   return { modeId, options: { ...options, ...TEXT_ONLY_OPTIONS[provider] }, env: TEXT_ONLY_ENV[provider] };
 }
@@ -36,6 +36,7 @@ const POLL_MS = 15_000;
 const PERMISSION_BACKOFF_MS = 2_000;
 const MAX_PERMISSION_WAITS = 30;
 const CLEANUP_TIMEOUT_MS = 1_000;
+// The title stays the one earlier versions gave the workspace, which is found by its folder.
 export const WORKER_WORKSPACE_TITLE = "Contextualise background fetches";
 
 export function workersDir(root: string): string {
@@ -59,31 +60,21 @@ export function isUserChat(root: string, chat: { cwd?: string | null; workspaceI
 
 // The configured model when Paseo lists it for the provider; empty means the provider's default.
 // A configured model that Paseo does not list is an error, not a silent switch to another model.
-async function fetchModel(paseo: PaseoApi, provider: FetchProvider, configured: string): Promise<string> {
+async function fetchModel(paseo: PaseoApi, provider: HelperProvider, configured: string): Promise<string> {
   const { models } = await paseo.providers.listModels(provider);
   if (configured) {
     if (models?.some((model) => model.id === configured)) return `${provider}/${configured}`;
-    throw new Error(`Paseo lists no ${provider} model "${configured}"; change it in Settings > Contextualise > Fetching (the models there are used for every background agent)`);
+    throw new Error(`Paseo lists no ${provider} model "${configured}"; change it in Settings > Contextualise > Models`);
   }
   const chosen = models?.find((model) => model.isDefault) ?? models?.[0];
   if (!chosen) throw new Error(`Paseo lists no ${provider} models`);
   return `${provider}/${chosen.id}`;
 }
 
-export interface FetchJob {
-  route: Route;
-  title: string;
-  prompt: string;
-  model: string;
-  timeoutMs: number;
-  // The "notifyBackgroundWork" setting: whether Paseo notifies M when this worker finishes.
-  notify: boolean;
-}
-
 // Any background agent: a locked-down Claude or Codex agent in the hidden worker workspace that
 // answers one prompt in the shape of `outputSchema`, then is archived.
 export interface WorkerJob {
-  provider: FetchProvider;
+  provider: HelperProvider;
   title: string;
   prompt: string;
   model: string;
@@ -91,8 +82,6 @@ export interface WorkerJob {
   outputSchema: Record<string, unknown>;
   // The "notifyBackgroundWork" setting: whether Paseo notifies M when this worker finishes.
   notify: boolean;
-  // "text": the reply comes from the prompt alone (see textOnlyLaunch). "fetch": reads through M's servers.
-  kind: "text" | "fetch";
   // Quiet work can become obsolete while its workspace or model is being resolved.
   admitted?: () => boolean;
 }
@@ -145,12 +134,6 @@ export function workerWorkspace(paseo: PaseoApi, root: string, deadline: number)
   return bounded;
 }
 
-// Runs one fetch worker to its final message.
-export function runFetchWorker(paseo: PaseoApi, root: string, job: FetchJob, onCreated: (agentId: string) => void): Promise<string> {
-  const { route, ...rest } = job;
-  return runWorker(paseo, root, { ...rest, provider: route.provider, outputSchema: FETCH_OUTPUT_SCHEMA as unknown as Record<string, unknown>, kind: "fetch" }, onCreated);
-}
-
 // Runs one background agent to its final message, within `job.timeoutMs` from the call, starting
 // included. Archive gets a separate bounded attempt, also when creation returns too late.
 export async function runWorker(paseo: PaseoApi, root: string, job: WorkerJob, onCreated: (agentId: string) => void): Promise<string> {
@@ -159,14 +142,14 @@ export async function runWorker(paseo: PaseoApi, root: string, job: WorkerJob, o
   const workspaceId = await workerWorkspace(paseo, root, deadline);
   let handle: Awaited<ReturnType<PaseoApi["agents"]["create"]>> | null = null;
   try {
-    const launch = job.kind === "text" ? textOnlyLaunch(job.provider) : { ...LOCKDOWN[job.provider], env: {} };
+    const launch = textOnlyLaunch(job.provider);
     const provider = await beforeDeadline(() => fetchModel(paseo, job.provider, job.model), deadline, "listing models");
     if (job.admitted && !job.admitted()) throw new Error("Background worker no longer admitted before agent creation");
     let creating: ReturnType<PaseoApi["agents"]["create"]> | undefined;
     try {
       handle = await beforeDeadline(() => (creating = paseo.workspaces.ref(workspaceId).agents.create({
       title: job.title.slice(0, 120),
-      config: { provider, modeId: launch.modeId, options: launch.options, ...(job.kind === "text" ? { mcpServers: {} } : {}) },
+      config: { provider, modeId: launch.modeId, options: launch.options, mcpServers: {} },
       ...(Object.keys(launch.env).length > 0 ? { env: launch.env } : {}),
       prompt: job.prompt,
       outputSchema: job.outputSchema,
@@ -188,7 +171,7 @@ export async function runWorker(paseo: PaseoApi, root: string, job: WorkerJob, o
       if (left <= 0) throw new Error(`did not finish in ${Math.round(job.timeoutMs / 1000)} s`);
       const result = await beforeDeadline(() => handle!.waitForFinish(Math.min(left, POLL_MS)), deadline, "waiting for the agent");
       if (result.status === "timeout") continue;
-      // A tool request is pending; the permission hook answers it. Wait before asking again.
+      // A tool request is pending; the permission hook denies it. Wait before asking again.
       if (result.status === "permission") {
         permissionWaits += 1;
         if (permissionWaits > MAX_PERMISSION_WAITS) throw new Error("kept waiting on tool permissions; stopped");

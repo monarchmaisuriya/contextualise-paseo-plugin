@@ -4,11 +4,10 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { TagSummary } from "../shared/contracts";
 import { ANSWER_MAX_BYTES, type TimelineFetch } from "./chat-history";
 import { anchorAt, type ChatPlace, unitsSince } from "./chat-summaries";
-import type { UpdatesGrant } from "./knowledge/auth";
-import { listFolderFiles } from "./knowledge/attached-files";
+import type { UpdatesGrant } from "./grants";
+import { listFolderFiles } from "./attached-files";
 import { redactSecrets } from "./secrets";
 
 // What changed in a chat's attachments since it last asked. Each attachment M sends carries a signed
@@ -42,9 +41,6 @@ export interface SubjectRead {
 export interface Subject {
   key: string;
   read: (seen: unknown) => Promise<SubjectRead>;
-  // Still attached but switched off for now (attached tags while tags are off): not read, not
-  // counted, and its place is kept, so switching back on resumes where it stopped.
-  paused?: boolean;
 }
 
 // `workspaceChats`: the chats of its workspace whose summaries this chat was given by the tool.
@@ -200,12 +196,11 @@ async function deliverUpdates(chatId: string, newGrants: readonly string[], deps
   if (deps.registerOnly) return [...notes, "Attachment grants remembered; attachment content has not been advanced."].join("\n");
   const receiver = await deps.store.get(chatId);
   const grants = receiver.grants.map((raw) => deps.verify(raw)).filter((grant): grant is UpdatesGrant => grant !== null && receiver.redeemed[grant.id] === chatId);
-  const all = await deps.subjects(grants);
-  const subjects = all.filter((subject) => !subject.paused);
+  const subjects = await deps.subjects(grants);
   const reads = await Promise.allSettled(subjects.map((subject) => within(subject.read(receiver.seen[subject.key]), deps.waitMs ?? SUBJECT_WAIT_MS)));
   const sections: string[] = [];
   const seen: Record<string, unknown> = {};
-  const partial = Object.fromEntries(Object.entries(receiver.partial ?? {}).filter(([key]) => all.some((subject) => subject.key === key)));
+  const partial = Object.fromEntries(Object.entries(receiver.partial ?? {}).filter(([key]) => subjects.some((subject) => subject.key === key)));
   // Reserve all warnings and the continuation before delivering any content.
   reads.forEach((result, index) => {
     if (result.status === "rejected") notes.push(`Could not read ${redactSecrets(subjects[index].key).slice(0, 120)}: ${redactSecrets(result.reason instanceof Error ? result.reason.message : String(result.reason)).slice(0, 200)}`);
@@ -274,11 +269,11 @@ async function deliverUpdates(chatId: string, newGrants: readonly string[], deps
   const answer = sections.length === 0 && notes.length === 0 ? body : [REFERENCE, ...notes, body].join("\n\n");
   deps.onOutcome?.(sections.length === 0 && notes.length === 0);
   if (bytes(answer) > budget) throw new Error("Attachment update headers exceed the response budget; no update progress was advanced.");
-  await deps.store.advance(chatId, seen, new Set(all.map((subject) => subject.key)), partial);
+  await deps.store.advance(chatId, seen, new Set(subjects.map((subject) => subject.key)), partial);
   return answer;
 }
 
-// A chat (attached, tagged, or in an attached workspace): its new requests, replies, commands and files.
+// A chat (attached, or in an attached workspace): its new requests, replies, commands and files.
 export function chatSubject(key: string, title: string, start: ChatPlace, fetch: () => TimelineFetch, note?: string): Subject {
   return {
     key,
@@ -362,26 +357,6 @@ export function fileSubject(key: string, path: string, startAt: string): Subject
       const changed = found.mtime.toISOString();
       if (Date.parse(changed) <= Date.parse(at)) return { title, items: [], seen: () => ({ at }) };
       return { title, items: [{ text: `Changed at ${changed}; read it again from that path.` }], seen: (count) => ({ at: count > 0 ? changed : at }) };
-    },
-  };
-}
-
-// A tag's fetched items and links added since it was attached, each said once by its id, so an item
-// that finishes fetching later is still said.
-export function tagNotesSubject(key: string, title: string, tag: () => Promise<TagSummary | null>, startAt: string): Subject {
-  return {
-    key,
-    read: async (seen) => {
-      const state = (seen as { ids?: string[]; gone?: boolean } | undefined) ?? {};
-      const said = new Set(state.ids ?? []);
-      const found = await tag();
-      if (!found) return state.gone ? { title, items: [], seen: () => state } : { title, items: [{ text: "The tag no longer exists." }], seen: (count) => (count > 0 ? { ...state, gone: true } : state) };
-      const after = (time: string) => Date.parse(time) > Date.parse(startAt);
-      const added = [
-        ...found.notes.filter((note) => note.status === "ready" && after(note.addedAt) && !said.has(`note:${note.id}`)).map((note) => ({ id: `note:${note.id}`, at: note.addedAt, text: `New item: ${note.title}${note.url ? ` (${note.url})` : ""}\n${note.text}`.trim() })),
-        ...found.links.filter((link) => after(link.taggedAt) && !said.has(`link:${link.url}@${link.taggedAt}`)).map((link) => ({ id: `link:${link.url}@${link.taggedAt}`, at: link.taggedAt, text: `New link: ${link.title} (${link.url})` })),
-      ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-      return { title, items: added.map((item) => ({ text: item.text })), seen: (count) => ({ ids: [...said, ...added.slice(0, count).map((item) => item.id)] }) };
     },
   };
 }

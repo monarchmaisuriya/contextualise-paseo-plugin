@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentTitle, capTitle, cleanTitle, gitParts, workspaceLabel, workspaceTitle } from "./rows";
-import type { DirectoryWorkspace } from "./tags";
+import type { DirectoryWorkspace } from "./directory";
 
 const worktree = (overrides: Partial<DirectoryWorkspace> = {}): DirectoryWorkspace => ({
   id: "w1",
@@ -42,18 +42,13 @@ describe("agentTitle", () => {
   const local = (title: string | null) => worktree({ workspaceKind: "directory", name: "Develop", title, worktreeSlug: undefined, projectDisplayName: "Develop", projectRootPath: "/u/Develop", workspaceDirectory: "/u/Develop" });
 
   it("gives an agent on a local folder its workspace's title, as the sidebar shows it", () => {
-    expect(agentTitle(agent, local("Add render.yaml to sibml-transpiler"), 1, { maxChars: 44, shortenLinks: true, generated: "Fix job store memory accounting" })).toEqual({ title: "Add render.yaml to sibml-transpiler", includesWorkspace: true });
+    expect(agentTitle(agent, local("Add render.yaml to sibml-transpiler"), 1, { maxChars: 44, shortenLinks: true })).toEqual({ title: "Add render.yaml to sibml-transpiler", includesWorkspace: true });
   });
 
   it("keeps the prompt where the workspace has no title of its own: one named after its folder, project, slug, or branch", () => {
     for (const workspace of [local(null), local("Develop"), worktree({ title: null }), worktree({ name: "api", title: null, workspaceKind: "directory" }), worktree({ title: "glorious-tiger", name: "glorious-tiger" }), worktree({ name: "main", title: null, gitRuntime: { currentBranch: "main" } } as Partial<DirectoryWorkspace>), undefined]) {
       expect(agentTitle(agent, workspace, 1, { maxChars: 44, shortenLinks: true })).toEqual({ title: "scan github.com/acme/api/pull/5854 review…", includesWorkspace: false });
     }
-  });
-
-  it("uses a generated session title instead of the first request where the workspace has no title", () => {
-    expect(agentTitle(agent, local("Develop"), 1, { maxChars: 44, shortenLinks: true, generated: "Reviewed the auth change" })).toEqual({ title: "Reviewed the auth change", includesWorkspace: false });
-    expect(agentTitle(agent, worktree(), 2, { maxChars: 60, shortenLinks: true, generated: "Reviewed auth" }).title).toBe("Review PR 5854 · Reviewed auth");
   });
 
   it("falls back to the agent id when there is no title at all", () => {

@@ -2,6 +2,20 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.44.0] - 2026-12-13
+
+- Removed tags: the Tags button, the Tags screen and its sidebar row, Attach > Tag, `/tag`, `/untag`, `/tag-link`, `/tag-fetch`, the tag and pin Command Center items, and pinned agents.
+- Removed fetching Jira, Sentry, Slack, and Notion items, with its background workers, permission rules, and automatic refresh.
+- Removed project knowledge: the project map and `knowledge_*` tools given to new chats, the Project knowledge screen, sidebar row, and workspace tab, Attach > Project, generated summaries and titles, the Memorise link, Prepare context, and Diagnostics. The local tool server on port 6791 no longer runs.
+- The Attached button attaches workspaces only: its Projects tab and typing a folder path are gone. Folders attached before stay until removed. A local workspace attached as a whole brings its own folder when that folder is one repository.
+- `conversation_read`, which reads an attached chat in full, is now a Paseo tool given to every chat, so it no longer needs project knowledge. Each call still asks you.
+- A chat started from one made by an earlier version no longer inherits its project knowledge section or tool server. OpenCode chats created before 0.44.0 with project knowledge may refuse to run, because their saved tool server no longer answers: start a new chat.
+- Every new chat gets a short section on how to use `workspace_attach`, even with nothing attached.
+- Summary helper agents have every tool request denied and logged, as fetch workers had before, so none waits for you.
+- Nothing saved by earlier versions is deleted: `tags.json`, project indexes, and task logs stay on disk, unread. Removed settings are dropped on the next save; the rest keep their values. Going back to 0.43.0 after a save turns tags and project knowledge back on at their defaults.
+- Settings > Contextualise is now Chat history, Attached workspaces, and More settings.
+- No runtime dependencies: the MCP SDK, tree-sitter, and the bundled grammars are gone.
+
 ## [0.43.0] - 2026-12-12
 
 - Chats only get the chat-history and attach tools that Paseo can actually give them. A chat whose provider cannot take plugin tools gets none, and a tool you blocked in Paseo's tool policy for a provider is left out of that provider's chats.

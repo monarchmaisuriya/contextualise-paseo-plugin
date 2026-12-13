@@ -1,7 +1,6 @@
-import { copyText, Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { errorText } from "../errors";
 import { ICONS } from "../icons";
 import type { Styles } from "../kit";
 import { CONTROL_HEIGHT, searchWidth, segmentedScrolls } from "./rules";
@@ -24,36 +23,6 @@ export function IconButton({ icon, label, onPress, styles, disabled }: { icon: s
   return (
     <Pressable style={[styles.iconButton, disabled ? { opacity: 0.4 } : null]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} hitSlop={6}>
       <Icon name={icon} size={16} color={color} />
-    </Pressable>
-  );
-}
-
-// Paseo's own switch, drawn the same way: React Native's Switch takes the platform's thumb colour
-// (teal on the web and Android), which no Paseo theme uses. Off is on `border`: Paseo's off track is
-// surface3, which plugins are not given, and Paseo itself fills surface3 with border for themes that
-// plugins contribute. Paseo's white off thumb is not a plugin colour either; foregroundMuted stands
-// out from border in light and dark themes alike.
-export function Toggle({ value, onValueChange, label, styles }: { value: boolean; onValueChange(value: boolean): void; label: string; styles: Styles }) {
-  return (
-    <Pressable
-      style={{ width: 34, height: 20, borderRadius: 10, padding: 2, justifyContent: "center", backgroundColor: value ? styles.colors.accent : styles.colors.border }}
-      onPress={() => onValueChange(!value)}
-      hitSlop={12}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
-      aria-checked={value}
-      accessibilityLabel={label}
-    >
-      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: value ? styles.colors.accentForeground : styles.colors.foregroundMuted, transform: [{ translateX: value ? 14 : 0 }] }} />
-    </Pressable>
-  );
-}
-
-export function Chip({ label, icon, on, onPress, styles, accessibilityLabel }: { label: string; icon?: string; on?: boolean; onPress(): void; styles: Styles; accessibilityLabel?: string }) {
-  return (
-    <Pressable style={[on ? styles.chipOn : styles.chip, styles.inline, { gap: 4 }]} onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityState={{ selected: Boolean(on) }} accessibilityLabel={accessibilityLabel ?? label}>
-      {icon ? <Icon name={icon} size={14} color={on ? styles.colors.foreground : styles.colors.foregroundMuted} /> : null}
-      <Text style={on ? styles.chipOnText : styles.chipText}>{label}</Text>
     </Pressable>
   );
 }
@@ -114,23 +83,5 @@ export function Segmented<Value extends string>({ options, value, onChange, labe
     </ScrollView>
   ) : (
     items
-  );
-}
-
-// Copies text and says whether it worked; a failed copy is an error toast, never a silent no-op.
-export function CopyButton({ text, styles }: { text: string; styles: Styles }) {
-  const toast = useToast();
-  return (
-    <Button
-      label="Copy"
-      icon={ICONS.copy}
-      styles={styles}
-      onPress={() =>
-        void copyText(text).then(
-          () => toast.show("Copied", { variant: "success" }),
-          (error: unknown) => toast.error(errorText(error)),
-        )
-      }
-    />
   );
 }

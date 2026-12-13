@@ -5,7 +5,27 @@ import { z } from "zod";
 import type { TimelineFetch, TimelinePage } from "./chat-history";
 import type { AgentTimelineItem } from "./paseo-types";
 import { redactSecrets } from "./secrets";
-import { jsonObjectIn } from "./vendor-fetch";
+
+// Workers answer with JSON, sometimes wrapped in a Markdown code fence or a sentence. The JSON's own
+// text often holds code fences (stack traces, logs), so the reply is tried whole first, then as one
+// fenced block up to its last fence, then from its first "{" to its last "}".
+export function jsonObjectIn(reply: string): unknown {
+  const trimmed = reply.trim();
+  const wrapped = /^```[A-Za-z]*\n([\s\S]*)\n```$/.exec(trimmed)?.[1];
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  const braces = start >= 0 && end > start ? trimmed.slice(start, end + 1) : undefined;
+  for (const candidate of [trimmed, wrapped, braces]) {
+    if (candidate === undefined) continue;
+    try {
+      const value: unknown = JSON.parse(candidate);
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
+    } catch {
+      // Not this form; the next one is tried, and none fitting is an error below.
+    }
+  }
+  throw new Error(`The worker's reply had no JSON object: "${reply.slice(0, 120)}"`);
+}
 
 // A running summary of each chat, kept by Contextualise so a new chat in the same workspace can start
 // with all the others. Paseo does not expose a provider's own compaction summary, so a model writes
