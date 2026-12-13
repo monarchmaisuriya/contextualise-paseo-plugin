@@ -31,7 +31,6 @@ export function ChatAttachments({ agentId, workspaceId, hostId, styles, attach }
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
       <SearchField value={search} onChange={(value) => { setSearch(value); setShown(30); }} placeholder="Search chats by title, provider, or workspace" label="Chat to attach to this message" styles={styles} />
-      <Text style={styles.note}>Adds a chat snapshot to this message, not a workspace link.</Text>
       <ScrollView style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled" onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
         if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 80) setShown((count) => count + 30);
       }} scrollEventThrottle={100}>

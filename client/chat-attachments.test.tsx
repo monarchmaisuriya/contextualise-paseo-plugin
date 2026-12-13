@@ -65,8 +65,10 @@ test("an unavailable composer reports an error rather than successful attachment
   expect(host.show).not.toHaveBeenCalled();
 });
 
-test("chat search and hint share the bounded panel with a flexible results list", () => {
+test("chat search shares the bounded panel with a flexible results list, with no explanatory line between them", () => {
   const panel = ChatAttachments({ workspaceId: "workspace", agentId: "receiver", styles, attach: () => "added" });
   expect(panel.props.style).toMatchObject({ flex: 1, minHeight: 0, gap: 8 });
+  const children = ([] as { type?: unknown }[]).concat(panel.props.children as never);
+  expect(children.map((child) => child?.type)).not.toContain("Text");
   expect(elements(panel).find((node) => node.type === "ScrollView")?.props.style).toEqual({ flex: 1, minHeight: 0 });
 });

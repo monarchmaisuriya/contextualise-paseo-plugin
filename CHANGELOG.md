@@ -2,6 +2,10 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.44.1] - 2026-12-13
+
+- The Attached button's Chats tab no longer shows the line "Adds a chat snapshot to this message, not a workspace link." under its search box.
+
 ## [0.44.0] - 2026-12-13
 
 - Removed tags: the Tags button, the Tags screen and its sidebar row, Attach > Tag, `/tag`, `/untag`, `/tag-link`, `/tag-fetch`, the tag and pin Command Center items, and pinned agents.
