@@ -2,8 +2,8 @@ import type { SnapshotSettings } from "../shared/contracts";
 import { shortTimeAgo } from "../shared/time";
 import type { TimelineFetch } from "./chat-history";
 import { DUE_AFTER_MS, STUCK_RETRY_MS, type SummaryEntry, type SummaryStore, summarizeChat, summaryText } from "./chat-summaries";
-import type { DailyRuns, RunQueue } from "./knowledge/background-runs";
-import { QuietActivity, QuietTimers } from "./knowledge/background-runs";
+import type { DailyRuns, RunQueue } from "./background-runs";
+import { QuietActivity, QuietTimers } from "./background-runs";
 import type { PaseoApi } from "./paseo-types";
 import { redactSecrets } from "./secrets";
 

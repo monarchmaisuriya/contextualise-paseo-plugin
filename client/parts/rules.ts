@@ -11,7 +11,7 @@ type Colors = PluginTheme["colors"];
 export const TEXT = {
   // A screen's own subject, like a page title: a project's name.
   page: { fontSize: 20, lineHeight: 26, fontWeight: "600" },
-  // The subject of a view inside a screen: a tag or area name.
+  // The subject of a view inside a screen.
   title: { fontSize: 16, lineHeight: 22, fontWeight: "600" },
   heading: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   // Rows, controls, tabs, and short lines.
@@ -43,10 +43,6 @@ export function textStyles(fontSize: PluginTheme["fontSize"]): TextStyles {
 
 // Paseo's compact control height: search fields and buttons are never shorter.
 export const CONTROL_HEIGHT = 32;
-export const BAR_HEIGHT = 28;
-export const PROSE_MAX_WIDTH = 820;
-// A section heading has more space above it than below, so it sits with the rows it leads.
-export const HEADING_SPACE = { above: 20, below: 6 } as const;
 export const SEARCH_MAX_WIDTH = 420;
 
 export function pageInset(compact: boolean): number {

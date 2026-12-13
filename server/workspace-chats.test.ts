@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { snapshotSettingsSchema, type SnapshotSettings } from "../shared/contracts";
 import type { TimelineFetch } from "./chat-history";
 import { DUE_AFTER_MS, type SummaryEntry, SummaryStore } from "./chat-summaries";
-import { DailyRuns, RunQueue } from "./knowledge/background-runs";
+import { DailyRuns, RunQueue } from "./background-runs";
 import type { PaseoApi } from "./paseo-types";
 import { isUserChat } from "./workers";
 import { sharedFolderNote, withWorkspaceChats, WorkspaceSummaries, workspaceChatsPage, workspaceChatsSection, workspaceHistoryNote } from "./workspace-chats";

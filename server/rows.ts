@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { shortenLink } from "../shared/links";
-import type { DirectoryWorkspace } from "./tags";
+import type { DirectoryWorkspace } from "./directory";
 
 // Text for picker rows. Paseo draws a plugin row on one line: the title, which never shrinks, then
 // the subtitle in muted text, cut where the popup ends. So titles are kept short and say the most
@@ -48,16 +48,15 @@ function taskTitle(workspace: DirectoryWorkspace | undefined): string | null {
 }
 
 // An agent's row title: its workspace's title when it has one ("title · prompt" when several agents
-// share the workspace), else its generated session title or its own cleaned prompt. `includesWorkspace` keeps the subtitle
+// share the workspace), else its own cleaned prompt. `includesWorkspace` keeps the subtitle
 // from naming the workspace twice.
 export function agentTitle(
   agent: { title: string | null; id: string },
   workspace: DirectoryWorkspace | undefined,
   sharing: number,
-  options: { maxChars: number; shortenLinks: boolean; generated?: string },
+  options: { maxChars: number; shortenLinks: boolean },
 ): { title: string; includesWorkspace: boolean } {
-  // A title written for the session (project knowledge) reads better than its first request.
-  const prompt = options.generated?.trim() || cleanTitle(agent.title ?? "", options.shortenLinks);
+  const prompt = cleanTitle(agent.title ?? "", options.shortenLinks);
   const task = taskTitle(workspace);
   if (task) return { title: capTitle(sharing > 1 && prompt ? `${task} · ${prompt}` : task, options.maxChars), includesWorkspace: true };
   return { title: capTitle(prompt || agent.id, options.maxChars), includesWorkspace: false };

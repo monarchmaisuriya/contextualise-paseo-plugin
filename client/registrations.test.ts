@@ -1,6 +1,4 @@
 import { expect, test, vi } from "vitest";
-import { pinAgentRpc } from "../shared/contracts";
-import { tagsChanged } from "./tag-events";
 
 // The app (not the daemon) checks client registrations, so a bad name only shows up as a failed
 // plugin in Paseo. This runs the real index.client.tsx against a fake client that applies the
@@ -33,7 +31,6 @@ function fakeClient(settings: () => Record<string, unknown>) {
       return () => {};
     },
   };
-  const tags = [{ key: "auth", name: "auth", hasWorkspaceLabel: false, workspaces: [], links: [], agents: [{ agentId: "a1", workspaceId: "w1", taggedAt: "t", title: null, provider: "claude", state: "active" }] }];
   const client = new Proxy(
     {
       paseo: { agents: { list: async () => ({ subscription }) } },
@@ -45,7 +42,7 @@ function fakeClient(settings: () => Record<string, unknown>) {
             ? { available: true }
             : contract.name === "links.count"
               ? { count: 1 }
-              : { tags };
+              : {};
       },
       addTimelineRenderer: (r: { kind: string; version: number }) => {
         expect(Number.isInteger(r.version) && r.version >= 1).toBe(true);
@@ -74,56 +71,23 @@ function fakeClient(settings: () => Record<string, unknown>) {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("every name the plugin registers in the app is one Paseo accepts", async () => {
-  const { client, names, pills, registered, calls } = fakeClient(() => ({ showPill: true, pillLabel: "count" }));
+  const { client, names, pills, calls } = fakeClient(() => ({}));
   const { default: contribute } = await import("../index.client");
   const cleanup = contribute(client as never);
   await settled();
-  expect(names("timeline renderer kind")).toEqual(["receipt", "history-note", "fetch-result"]);
-  // Project files stay in the Attached pill, not in the host-wide attachment menu.
-  expect(names("addAttachmentSource").sort()).toEqual(["agent", "knowledge", "tag", "terminal", "workspace"]);
+  expect(names("timeline renderer kind")).toEqual(["history-note"]);
+  // Project files stay in the Attached pill, not in the host-wide attachment menu. No Tag or Project
+  // source: tags and project knowledge are gone.
+  expect(names("addAttachmentSource")).toEqual(["agent", "workspace", "terminal"]);
   expect(calls).not.toContain("links.files-available");
-  // Paseo lists sources in registration order: Project (knowledge) stays right after Chat, and Tag,
-  // added once the settings are read, comes after the sources registered at start.
-  expect(names("addAttachmentSource")).toEqual(["agent", "knowledge", "workspace", "terminal", "tag"]);
-  expect(names("addCommandCenterItem")).toEqual(["pin-agent", "unpin-agent", "open-knowledge", "open-workspace-knowledge", "tag-agent", "open-tags"]);
-  expect(names("slash command name")).toEqual(["history", "tag", "untag", "tag-link", "tag-fetch"]);
-  expect(names("addWorkspacePanel")).toEqual(["knowledge"]);
+  expect(names("addCommandCenterItem")).toEqual([]);
+  expect(names("slash command name")).toEqual(["history"]);
+  expect(names("addScreen")).toEqual([]);
+  expect(names("addSidebarFooterItem")).toEqual([]);
+  expect(names("addWorkspacePanel")).toEqual([]);
+  expect(names("addSettingsScreen")).toEqual(["snapshot"]);
   expect(names("addChatFooterItem")).toEqual(["context"]);
-  expect(pills).toEqual([
-    { agentId: "a1", id: "tags", label: "1 tag", visible: true },
-    { agentId: "a1", id: "linked-projects", label: "Attached (1)" },
-  ]);
-  // Pin and Unpin each set their own state, so selecting one twice never flips it back.
-  for (const [id, pinned] of [["pin-agent", true], ["unpin-agent", false], ["pin-agent", true]] as const) {
-    const rpc = vi.fn(async () => ({}));
-    await (registered.get(id) as { onSelect(context: unknown): Promise<void> }).onSelect({ agent: { id: "a1", workspaceId: "w1" }, rpc });
-    expect(rpc).toHaveBeenCalledWith(pinAgentRpc, { agentId: "a1", pinned });
-  }
-  cleanup();
-});
-
-test("while tags are off nothing tag-only is registered, and switching them on in this client adds it all", async () => {
-  let values: Record<string, unknown> = { tagsEnabled: false };
-  const { client, names, pills, calls } = fakeClient(() => values);
-  const { default: contribute } = await import("../index.client");
-  const cleanup = contribute(client as never);
-  await settled();
-  expect(names("addAttachmentSource")).not.toContain("tag");
-  expect(names("slash command name")).toEqual(["history"]);
-  expect(names("addCommandCenterItem")).toEqual(["pin-agent", "unpin-agent", "open-knowledge", "open-workspace-knowledge"]);
-  expect(pills.find((pill) => pill.id === "tags")).toMatchObject({ visible: false });
-  expect(calls).not.toContain("tags.list");
-  values = { tagsEnabled: true };
-  tagsChanged();
-  await settled();
-  expect(names("addAttachmentSource")).toContain("tag");
-  expect(names("slash command name")).toEqual(["history", "tag", "untag", "tag-link", "tag-fetch"]);
-  expect(names("addCommandCenterItem")).toContain("open-tags");
-  expect(pills.find((pill) => pill.id === "tags")).toMatchObject({ visible: true });
-  values = { tagsEnabled: false };
-  tagsChanged();
-  await settled();
-  expect(names("slash command name")).toEqual(["history"]);
+  expect(pills).toEqual([{ agentId: "a1", id: "linked-projects", label: "Attached (1)" }]);
   cleanup();
 });
 
@@ -134,6 +98,6 @@ test("an app without the chat footer gets everything else and no footer", async 
   const cleanup = contribute(older as never);
   await settled();
   expect(names("addChatFooterItem")).toEqual([]);
-  expect(names("addWorkspacePanel")).toEqual(["knowledge"]);
+  expect(names("addAttachmentSource")).toEqual(["agent", "workspace", "terminal"]);
   cleanup();
 });

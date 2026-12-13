@@ -1,16 +1,15 @@
 import { expect, test, vi } from "vitest";
-import { DOCS_URL, snapshotSettingsSchema, type TagSummary } from "../shared/contracts";
+import { snapshotSettingsSchema } from "../shared/contracts";
 import type { PaseoApi } from "./paseo-types";
-import { shortTimeAgo, timeAgo } from "../shared/time";
+import { shortTimeAgo } from "../shared/time";
 import { tokenEstimate } from "../shared/tokens";
 import { cleanTitle } from "./rows";
-import { agentLink, AgentReadings, includedParts, Memo, readAgent, rowPrefix, searchAgents, searchTags, searchTerminals } from "./sources";
+import { agentLink, AgentReadings, Memo, readAgent, rowPrefix, searchAgents, searchTerminals } from "./sources";
 import { shortenLink } from "../shared/links";
-import type { Directory } from "./tags";
+import type { Directory } from "./directory";
 
 const options = snapshotSettingsSchema.parse({ snapshotMaxChars: 40_000, turnsPerAgent: 2, terminalLines: 50, showTokenEstimates: false });
 const entry = (type: string, text: string) => ({ item: { type, text } });
-const NO_PINS: ReadonlySet<string> = new Set();
 
 interface FakePage {
   entries: ReturnType<typeof entry>[];
@@ -41,18 +40,6 @@ function fakePaseo(timelines: Record<string, FakePage[] | Error>, terminals: { i
   return { paseo, refetch, capture };
 }
 
-function tag(key: string, agentIds: string[]): TagSummary {
-  return {
-    key,
-    name: key,
-    hasWorkspaceLabel: false,
-    workspaces: [],
-    links: [],
-    notes: [],
-    agents: agentIds.map((agentId) => ({ agentId, workspaceId: "w1", taggedAt: "t", title: agentId, provider: "claude", workspaceName: null, state: "active" as const })),
-  };
-}
-
 const directory: Directory = {
   workspaces: [{ id: "w1", name: "api", projectDisplayName: "payments", projectRootPath: "/src/payments" }],
   agents: [
@@ -81,32 +68,18 @@ test("readAgent turns a failed read into a reason instead of throwing", async ()
   expect(await readAgent(paseo, "reported", 2)).toEqual({ agentId: "reported", error: "session not found" });
 });
 
-test("a broken agent does not stop the other tags or its own tag from attaching", async () => {
-  const { paseo } = fakePaseo({
-    good: [{ entries: [entry("user_message", "hello")], hasOlder: false, startCursor: null, error: null }],
-    broken: new Error("socket closed"),
-  });
-  const items = await searchTags(paseo, new Memo(30_000), [tag("auth", ["good", "broken"]), tag("billing", ["good"])], "", options);
-  expect(items.map((item) => [item.identifier, item.title, item.subtitle])).toEqual([
-    ["", "auth", "2 agents: claude; 1 unreadable"],
-    ["", "billing", "1 agent: claude"],
-  ]);
-  expect(items[0].text).toContain("(conversation could not be read: socket closed)");
-  expect(items[0].url).toBe(DOCS_URL);
-});
-
 test("agent search matches every word, puts archived agents last, and links to the agent", async () => {
   const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
   const { paseo } = fakePaseo({ old: page(), new: page(), other: page() });
   const withArchived = { ...options, includeArchivedAgents: true };
-  const items = await searchAgents(paseo, directory, "fix log", withArchived, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv_1", conversationGrant: async (agentId) => `grant for ${agentId}` });
+  const items = await searchAgents(paseo, directory, "fix log", withArchived, { readings: new AgentReadings(), serverId: "srv_1", conversationGrant: async (agentId) => `grant for ${agentId}` });
   expect(items.map((item) => item.id)).toEqual(["new", "old"]);
   expect(items[0]).toMatchObject({ identifier: "", title: "Fix logout", url: agentLink("srv_1", "new"), resourceType: "agent" });
   expect(items[0].subtitle).toMatch(/^\d+d · payments \/ api$/);
   expect(items[1].subtitle).toMatch(/^\d+d · payments \/ api · archived$/);
   expect(items[0].text).toContain("**User:** hi");
   expect(items[0].text).toMatch(/\n\ngrant for new$/);
-  expect((await searchAgents(paseo, directory, "payments", withArchived, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv_1" })).map((item) => item.id)).toEqual(["other", "new", "old"]);
+  expect((await searchAgents(paseo, directory, "payments", withArchived, { readings: new AgentReadings(), serverId: "srv_1" })).map((item) => item.id)).toEqual(["other", "new", "old"]);
 });
 
 test("agent links use Paseo's own agent link shape", () => {
@@ -151,26 +124,11 @@ test("Memo reuses a result within its window and forgets failures", async () => 
   expect(failing).toHaveBeenCalledTimes(2);
 });
 
-test("switched-off parts of a tag are left out of both the subtitle and the text", async () => {
-  const full = { ...tag("auth", ["good"]), links: [{ url: "https://e.com/", title: "Spec", taggedAt: "t" }] };
-  const { paseo, refetch } = fakePaseo({ good: [{ entries: [entry("user_message", "hello")], hasOlder: false, startCursor: null, error: null }] });
-  const noAgents = snapshotSettingsSchema.parse({ includeAgents: false, showTokenEstimates: false });
-  expect(includedParts(full, noAgents).agents).toEqual([]);
-  const [item] = await searchTags(paseo, new Memo(30_000), [full], "", noAgents);
-  expect(item.subtitle).toBe("1 link");
-  expect(item.text).not.toContain("hello");
-  expect(refetch).not.toHaveBeenCalled();
-  const [noLinks] = await searchTags(paseo, new Memo(30_000), [full], "", snapshotSettingsSchema.parse({ includeLinks: false }));
-  expect(noLinks.text).not.toContain("## Links");
-});
-
-test("every matching agent and tag is listed, with no row limit, so the picker can scroll", async () => {
+test("every matching agent is listed, with no row limit, so the picker can scroll", async () => {
   const many = { workspaces: directory.workspaces, agents: Array.from({ length: 30 }, (_, i) => ({ id: `a${i}`, title: `Agent ${i}`, provider: "claude", workspaceId: "w1", updatedAt: `2026-10-${String(i + 1).padStart(2, "0")}` })) };
   const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
   const { paseo } = fakePaseo(Object.fromEntries(many.agents.map((agent) => [agent.id, page()])));
-  expect(await searchAgents(paseo, many, "", options, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" })).toHaveLength(30);
-  const tags = Array.from({ length: 12 }, (_, i) => tag(`t${i}`, []));
-  expect(await searchTags(paseo, new Memo(30_000), tags, "", options)).toHaveLength(12);
+  expect(await searchAgents(paseo, many, "", options, { readings: new AgentReadings(), serverId: "srv" })).toHaveLength(30);
 });
 
 test("agent titles lose Markdown marks and extra spaces, so the picker shows more of them", () => {
@@ -181,32 +139,16 @@ test("agent titles lose Markdown marks and extra spaces, so the picker shows mor
   expect(cleanTitle("scan https://acme.atlassian.net/browse/PROJ-5896 now", false)).toBe("scan https://acme.atlassian.net/browse/PROJ-5896 now");
 });
 
-test("times read as short relative phrases", () => {
-  const now = Date.parse("2026-10-27T12:00:00Z");
-  expect(timeAgo("2026-10-27T11:59:40Z", now)).toBe("just now");
-  expect(timeAgo("2026-10-27T11:55:00Z", now)).toBe("5 min ago");
-  expect(timeAgo("2026-10-27T09:00:00Z", now)).toBe("3 h ago");
-  expect(timeAgo("2026-10-20T12:00:00Z", now)).toBe("7 d ago");
-  expect(timeAgo("not a date", now)).toBe("");
-});
-
 test("picker rows use the sidebar's short times", () => {
   const now = Date.parse("2026-10-27T12:00:00Z");
   expect(["2026-10-27T11:59:40Z", "2026-10-27T11:55:00Z", "2026-10-27T09:00:00Z", "2026-10-20T12:00:00Z", "not a date"].map((iso) => shortTimeAgo(iso, now))).toEqual(["now", "5m", "3h", "7d", ""]);
-});
-
-test("agents with a generated session title show it and are found by it", async () => {
-  const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
-  const titled = new Map([["new", "Fixed the logout redirect"]]);
-  const items = await searchAgents(fakePaseo({ new: page() }).paseo, directory, "redirect", options, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv", generatedTitles: titled });
-  expect(items.map((item) => [item.id, item.title])).toEqual([["new", "Fixed the logout redirect"]]);
 });
 
 test("a running agent says so in its picker row", async () => {
   const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
   const { paseo } = fakePaseo({ r: page() });
   const running = { workspaces: directory.workspaces, agents: [{ id: "r", title: "**Live** task", provider: "claude", workspaceId: "w1", status: "running", updatedAt: new Date().toISOString() }] };
-  const [item] = await searchAgents(paseo, running, "", options, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+  const [item] = await searchAgents(paseo, running, "", options, { readings: new AgentReadings(), serverId: "srv" });
   expect(item.title).toBe("Live task");
   expect(item.subtitle).toBe("now · payments / api · running");
 });
@@ -218,11 +160,11 @@ test("an agent in a titled worktree shows the worktree's title, then time and gi
     workspaces: [{ id: "w2", name: "glorious-tiger", title: "Review PR 5854", projectDisplayName: "payments", projectRootPath: "/src/payments", workspaceKind: "worktree", worktreeSlug: "glorious-tiger", gitRuntime: { currentBranch: "review-5854", isDirty: true }, diffStat: { additions: 12, deletions: 3 }, githubRuntime: { pullRequest: { number: 5854, state: "open", isDraft: false, title: "Fix refresh tokens" } } }],
     agents: [{ id: "t", title: "scan https://github.com/acme/api/pull/5854 and review it", provider: "claude", workspaceId: "w2", updatedAt: new Date().toISOString() }],
   };
-  const [item] = await searchAgents(paseo, worktree, "", options, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+  const [item] = await searchAgents(paseo, worktree, "", options, { readings: new AgentReadings(), serverId: "srv" });
   expect(item.title).toBe("Review PR 5854");
   expect(item.subtitle).toBe("now · review-5854 · +12 −3 · PR #5854");
-  for (const query of ["5854", "review-5854", "refresh tokens", "glorious"]) expect(await searchAgents(paseo, worktree, query, options, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" }), query).toHaveLength(1);
-  const quiet = await searchAgents(fakePaseo({ t: page() }).paseo, worktree, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, agentShowGit: false }), { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+  for (const query of ["5854", "review-5854", "refresh tokens", "glorious"]) expect(await searchAgents(paseo, worktree, query, options, { readings: new AgentReadings(), serverId: "srv" }), query).toHaveLength(1);
+  const quiet = await searchAgents(fakePaseo({ t: page() }).paseo, worktree, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, agentShowGit: false }), { readings: new AgentReadings(), serverId: "srv" });
   expect(quiet[0].subtitle).toBe("now");
 });
 
@@ -238,10 +180,8 @@ test("long links shrink to host and the last two path parts; short ones only los
 
 test("row prefixes: none by default (rows start with the title), or words", () => {
   expect(rowPrefix("agent", "claude", "none")).toBe("");
-  expect(rowPrefix("tag", undefined, "none")).toBe("");
   expect(rowPrefix("agent", "codex/gpt-6", "word")).toBe("Codex");
   expect(rowPrefix("agent", "claude", "word")).toBe("Claude");
-  expect(rowPrefix("tag", undefined, "word")).toBe("Tag");
   expect(rowPrefix("terminal", undefined, "word")).toBe("Terminal");
   expect(rowPrefix("agent", "claude", "none")).toBe("");
 });
@@ -250,7 +190,7 @@ test("agent rows follow the settings: subtitle parts, archived agents, and sort"
   const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
   // A fresh fake per search: each fake timeline page is used up once read.
   const run = (settings: Record<string, unknown>) =>
-    searchAgents(fakePaseo({ old: page(), new: page(), other: page() }).paseo, directory, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, includeArchivedAgents: true, ...settings }), { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+    searchAgents(fakePaseo({ old: page(), new: page(), other: page() }).paseo, directory, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, includeArchivedAgents: true, ...settings }), { readings: new AgentReadings(), serverId: "srv" });
   // Archived agents are hidden unless the setting is turned on.
   expect((await run({ includeArchivedAgents: false })).map((item) => item.id)).toEqual(["other", "new"]);
   expect(snapshotSettingsSchema.parse({}).includeArchivedAgents).toBe(false);
@@ -259,20 +199,6 @@ test("agent rows follow the settings: subtitle parts, archived agents, and sort"
   expect((await run({ agentShowWorkspace: false, agentShowActivity: false })).map((item) => item.subtitle)).toEqual(["", "", "archived"]);
   expect((await run({ agentShowStatus: false, agentShowActivity: false }))[2].subtitle).toBe("payments / api");
   expect((await run({ pickerPrefix: "word" }))[0].identifier).toBe("Claude");
-});
-
-test("pinned agents come first, say so, and stay listed when archived", async () => {
-  const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
-  const run = (pins: string[], settings: Record<string, unknown> = {}) =>
-    searchAgents(fakePaseo({ old: page(), new: page(), other: page() }).paseo, directory, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, agentShowActivity: false, includeArchivedAgents: true, ...settings }), { readings: new AgentReadings(), pinned: new Set(pins), serverId: "srv" });
-  const pinned = await run(["new"]);
-  expect(pinned.map((item) => item.id)).toEqual(["new", "other", "old"]);
-  expect(pinned[0].subtitle).toBe("pinned · payments / api");
-  expect(pinned[1].subtitle).toBe("payments / api");
-  // An archived agent M pinned is kept even when archived agents are hidden, and still comes first.
-  expect((await run(["old"], { includeArchivedAgents: false })).map((item) => item.id)).toEqual(["old", "other", "new"]);
-  // A pin for an agent Paseo no longer has changes nothing in the list.
-  expect((await run(["gone"])).map((item) => item.id)).toEqual(["other", "new", "old"]);
 });
 
 test("background agents are never offered, and readings are kept until an agent changes", async () => {
@@ -295,7 +221,7 @@ test("background agents are never offered, and readings are kept until an agent 
     },
   } as never;
   const readings = new AgentReadings();
-  const context = { readings, pinned: NO_PINS, serverId: "srv", isBackground: (agent: { cwd?: string }) => Boolean(agent.cwd?.includes("/plugin-data/")) };
+  const context = { readings, serverId: "srv", isBackground: (agent: { cwd?: string }) => Boolean(agent.cwd?.includes("/plugin-data/")) };
   const listed = await searchAgents(paseo, { workspaces: directory.workspaces, agents }, "", options, context);
   expect(listed.map((item) => item.id)).toEqual(["real"]);
   await searchAgents(paseo, { workspaces: directory.workspaces, agents }, "", options, context);
@@ -308,11 +234,9 @@ test("background agents are never offered, and readings are kept until an agent 
 test("rows end with a token estimate while the setting is on", async () => {
   const page = () => [{ entries: [entry("user_message", "x".repeat(4_000))], hasOlder: false, startCursor: null, error: null }];
   const on = snapshotSettingsSchema.parse({ agentShowActivity: false });
-  const [agent] = await searchAgents(fakePaseo({ other: page() }).paseo, { workspaces: directory.workspaces, agents: [directory.agents[2]] }, "", on, { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+  const [agent] = await searchAgents(fakePaseo({ other: page() }).paseo, { workspaces: directory.workspaces, agents: [directory.agents[2]] }, "", on, { readings: new AgentReadings(), serverId: "srv" });
   expect(agent.subtitle).toBe(`payments / api · ${tokenEstimate(agent.text.length)}`);
   expect(agent.subtitle).toMatch(/~1k tokens$/);
-  const [tagItem] = await searchTags(fakePaseo({ good: page() }).paseo, new Memo(30_000), [tag("auth", ["good"])], "", on);
-  expect(tagItem.subtitle).toBe(`1 agent: claude · ${tokenEstimate(tagItem.text.length)}`);
   const terminals = fakePaseo({}, [{ id: "t1", workspaceId: "w1", cwd: "/src", name: "tests" }]).paseo;
   const [terminal] = await searchTerminals(terminals, new Memo(30_000), directory, "", on);
   expect(terminal.subtitle).toBe(`payments / api · 940 lines · ${tokenEstimate(terminal.text.length)}`);
@@ -326,13 +250,8 @@ test("lists terminals of the workspace whose chats ran most recently first, the 
   expect((await searchTerminals(terminals, new Memo(30_000), { workspaces, agents }, "", options)).map((row) => row.id)).toEqual(["t3", "t2", "t1", "t4"]);
 });
 
-test("a tag row leads with when it was last tagged, and every picker row drops its age when the setting is off", async () => {
-  const recent = { ...tag("auth", ["good"]), agents: [{ ...tag("auth", ["good"]).agents[0], taggedAt: "2026-10-20T00:00:00.000Z" }] };
-  const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
-  const [tagRow] = await searchTags(fakePaseo({ good: page() }).paseo, new Memo(30_000), [recent], "", options);
-  expect(tagRow.subtitle).toBe(`${shortTimeAgo("2026-10-20T00:00:00.000Z")} · 1 agent: claude`);
+test("every picker row drops its age when the setting is off", async () => {
   const off = { ...options, agentShowActivity: false };
-  expect((await searchTags(fakePaseo({ good: page() }).paseo, new Memo(30_000), [recent], "", off))[0].subtitle).toBe("1 agent: claude");
   const terminals = fakePaseo({}, [{ id: "t1", workspaceId: "w1", cwd: "/src", name: "tests" }]).paseo;
   expect((await searchTerminals(terminals, new Memo(30_000), directory, "", off))[0].subtitle).toBe("payments / api · 940 lines");
 });
@@ -354,6 +273,6 @@ test("token estimates read as short approximate counts", () => {
 test("a workspace whose name is its project's name is shown once", async () => {
   const page = () => [{ entries: [entry("user_message", "hi")], hasOlder: false, startCursor: null, error: null }];
   const folder = { workspaces: [{ id: "w1", name: "checkout-web", projectDisplayName: "checkout-web", projectRootPath: "/src/checkout-web" }], agents: [{ id: "a", title: "Fix", provider: "claude", workspaceId: "w1" }] };
-  const [item] = await searchAgents(fakePaseo({ a: page() }).paseo, folder, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, agentShowActivity: false }), { readings: new AgentReadings(), pinned: NO_PINS, serverId: "srv" });
+  const [item] = await searchAgents(fakePaseo({ a: page() }).paseo, folder, "", snapshotSettingsSchema.parse({ showTokenEstimates: false, agentShowActivity: false }), { readings: new AgentReadings(), serverId: "srv" });
   expect(item.subtitle).toBe("checkout-web");
 });

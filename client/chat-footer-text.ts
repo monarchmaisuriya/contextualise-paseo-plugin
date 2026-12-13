@@ -2,29 +2,18 @@ import type { ChatContext } from "../shared/context";
 import { plural } from "./plural";
 
 // What this chat is missing from what Contextualise meant to give it when it was created: attached folders left out past
-// the limit, or knowledge that could not be given. These are the only things the footer says. Knowledge given and
-// folders attached are the normal case (the Attach pill already lists the folders), so a chat that got everything gets
-// no footer. An index still updating at creation is not a gap: it finishes in the background, every knowledge search
-// waits for it, and the agent's map already says so, while this footer is read once and could never clear. Empty when
-// nothing is missing.
+// the limit. This is the only thing the footer says; folders attached are the normal case (the Attached pill already
+// lists them), so a chat that got everything gets no footer. A chat created by an earlier version may also have
+// recorded that project knowledge was unavailable; that feature is gone, so it is not said. Empty when nothing is
+// missing.
 export function chatContextGaps(context: ChatContext): string[] {
-  return [
-    ...(context.leftOut > 0 ? [`${plural(context.leftOut, "attached folder")} left out (limit reached)`] : []),
-    ...(context.knowledge === "unavailable" ? ["project knowledge unavailable"] : []),
-  ];
+  return context.leftOut > 0 ? [`${plural(context.leftOut, "attached folder")} left out (limit reached)`] : [];
 }
 
 // The footer's one line: what this chat is missing; null when it is missing nothing.
 export function chatContextLine(context: ChatContext): string | null {
   const gaps = chatContextGaps(context);
   return gaps.length > 0 ? `Context: ${gaps.join(" · ")}` : null;
-}
-
-// Where a tap goes. When folders were left out, nowhere: the footer lists the folders the chat did get, in place. Else
-// the project's knowledge screen, where a stale index can be checked; nowhere when the chat has no project.
-export function chatContextScreen(context: ChatContext): { screenId: string; params: Record<string, string> } | null {
-  if (context.leftOut > 0) return null;
-  return context.repoKey && context.knowledge !== "unavailable" ? { screenId: "knowledge", params: { repoKey: context.repoKey } } : null;
 }
 
 // Agent metadata key set when the user hides the footer in that chat, so it stays hidden in every app.

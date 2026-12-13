@@ -21,7 +21,7 @@ const HISTORY_RULE = [
   "## Chat history (Contextualise)",
   "If the `history_search` tool is available: recover exact earlier messages and tool outputs, including text dropped by compaction, with history_search then history_load or history_read. Do not guess or ask M to repeat recorded facts.",
   "For work in an attached workspace, use attached_history_search if available; M approves cross-chat reads.",
-  "If `attachment_updates` is available: at the start of every turn, before answering, call it with every `Contextualise attachment grant:` value in M's latest message. Earlier grants are remembered. It returns changes to attached chats, terminals, tags, files and projects. Follow continuation only when needed; do not work from stale attachments.",
+  "If `attachment_updates` is available: at the start of every turn, before answering, call it with every `Contextualise attachment grant:` value in M's latest message. Earlier grants are remembered. It returns changes to attached chats, terminals, files and projects. Follow continuation only when needed; do not work from stale attachments.",
   HISTORY_END,
 ].join("\n");
 

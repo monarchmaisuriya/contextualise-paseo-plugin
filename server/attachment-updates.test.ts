@@ -3,9 +3,9 @@ import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { attachmentUpdates, chatSubject, fileSubject, folderSubject, grantsIn, GRANT_LINE, SeenStore, type Subject, tagNotesSubject, terminalSubject } from "./attachment-updates";
+import { attachmentUpdates, chatSubject, fileSubject, folderSubject, grantsIn, GRANT_LINE, SeenStore, type Subject, terminalSubject } from "./attachment-updates";
 import type { TimelineFetch, TimelinePage } from "./chat-history";
-import type { UpdatesGrant } from "./knowledge/auth";
+import type { UpdatesGrant } from "./grants";
 
 type Item = Record<string, unknown>;
 const user = (text: string): Item => ({ type: "user_message", text });
@@ -48,19 +48,6 @@ describe("attachmentUpdates", () => {
     expect(await call([])).toContain("Nothing new in this chat's 1 attachment since you last asked.");
     items.push(user("third"));
     expect(await call([])).toContain('## Chat "c1"\nuser: third');
-  });
-
-  it("keeps a paused attachment's place without reading it, and resumes there without repeating", async () => {
-    let paused = false;
-    const pausable = async (grants: readonly UpdatesGrant[]) => (await subjects(grants)).map((subject) => ({ ...subject, paused }));
-    expect(await call(["good.c1"], { subjects: pausable })).toContain("agent: second reply");
-    paused = true;
-    items.push(user("third, while paused"));
-    expect(await call([], { subjects: pausable })).toContain("Nothing new in this chat's 0 attachments since you last asked.");
-    paused = false;
-    const resumed = await call([], { subjects: pausable });
-    expect(resumed).toContain('## Chat "c1"\nuser: third, while paused');
-    expect(resumed).not.toContain("second reply");
   });
 
   it("refuses a grant Contextualise did not write and reads nothing for it", async () => {
@@ -203,20 +190,6 @@ describe("terminalSubject", () => {
     expect(changed.note).toContain("its scrollback is likely full");
     expect(changed.items.at(-1)!.text.endsWith("build finished")).toBe(true);
     expect((await subject.read(changed.seen(changed.items.length))).items).toEqual([]);
-  });
-});
-
-describe("tagNotesSubject", () => {
-  it("says an item that finished fetching after a later one was said", async () => {
-    const note = (id: string, addedAt: string, status: "ready" | "fetching") => ({ id, vendor: "jira", ref: id, title: id, url: null, status, text: `${id} body`, error: null, addedAt, fetchedAt: null, provider: null, notifyAgentId: null });
-    let notes = [note("A", "2026-11-11T10:01:00.000Z", "fetching"), note("B", "2026-11-11T10:02:00.000Z", "ready")];
-    const tag = async () => ({ key: "k", name: "k", hasWorkspaceLabel: true, workspaces: [], agents: [], links: [], notes }) as never;
-    const subject = tagNotesSubject("tag:k:items", "Tag", tag, "2026-11-11T10:00:00.000Z");
-    const first = await subject.read(undefined);
-    expect(first.items.map((item) => item.text.split("\n")[0])).toEqual(["New item: B"]);
-    notes = [note("A", "2026-11-11T10:01:00.000Z", "ready"), notes[1]];
-    const second = await subject.read(first.seen(1));
-    expect(second.items.map((item) => item.text.split("\n")[0])).toEqual(["New item: A"]);
   });
 });
 

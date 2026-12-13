@@ -13,8 +13,8 @@ const PILL_ID = "linked-projects";
 export function followLinkPills(client: PluginClientContext): () => void {
   const pills = new Map<string, { registration: PluginButtonRegistration; workspaceId: string }>();
   const counts = new Map<string, number>();
-  // When each workspace's count was last read: an agent can attach a project (project_attach), so an
-  // agent update recounts its workspace, at most this often.
+  // When each workspace's count was last read: an agent can attach a workspace (workspace_attach), so
+  // an agent update recounts its workspace, at most this often.
   const countedAt = new Map<string, number>();
   const RECOUNT_MS = 5_000;
   let stopped = false;

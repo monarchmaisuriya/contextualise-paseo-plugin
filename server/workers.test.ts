@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { PaseoApi } from "./paseo-types";
-import { LOCKDOWN, runFetchWorker, runWorker, workerWorkspace } from "./workers";
+import { LOCKDOWN, runWorker, workerWorkspace } from "./workers";
 
 // Modes Paseo 0.13 accepts (from its error for "read-only"), and the lockdown each worker needs.
-test("fetch workers start in a mode Paseo accepts, locked down", () => {
+test("helper workers start in a mode Paseo accepts, locked down", () => {
   expect(["auto", "auto-review"]).toContain(LOCKDOWN.codex.modeId);
   expect(LOCKDOWN.codex.options).toMatchObject({ sandbox_mode: "read-only", web_search: "disabled" });
   expect(LOCKDOWN.claude.modeId).toBe("default");
@@ -14,7 +14,7 @@ test("fetch workers start in a mode Paseo accepts, locked down", () => {
 });
 
 test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejects timeout %s before starting worker setup", async (timeoutMs) => {
-  await expect(runWorker({} as PaseoApi, "/unused", { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs, outputSchema: {}, notify: false, kind: "text" }, () => undefined)).rejects.toThrow("Worker timeoutMs must be finite and positive");
+  await expect(runWorker({} as PaseoApi, "/unused", { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs, outputSchema: {}, notify: false }, () => undefined)).rejects.toThrow("Worker timeoutMs must be finite and positive");
 });
 
 test("bounds a hanging archive to one second and reports termination as unconfirmed", async () => {
@@ -35,7 +35,7 @@ test("bounds a hanging archive to one second and reports termination as unconfir
   vi.useFakeTimers();
   try {
     let result: string | null = null;
-    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 5_000, outputSchema: {}, notify: false, kind: "text" }, () => undefined).then((reply) => (result = reply));
+    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 5_000, outputSchema: {}, notify: false }, () => undefined).then((reply) => (result = reply));
     await archiving;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(result).toBe("done");
@@ -66,7 +66,7 @@ test("stops permission backoff at the job deadline rather than waiting the full 
   vi.useFakeTimers();
   try {
     let failure: string | null = null;
-    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 500, outputSchema: {}, notify: false, kind: "text" }, () => undefined).catch((error: Error) => (failure = error.message));
+    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 500, outputSchema: {}, notify: false }, () => undefined).catch((error: Error) => (failure = error.message));
     await waiting;
     await vi.advanceTimersByTimeAsync(500);
     expect(failure).toEqual(expect.stringContaining("time limit"));
@@ -90,7 +90,7 @@ test("gives up when the worker cannot be started in time, archives one that star
     },
     providers: { listModels: async () => ({ models: [{ id: "claude-x" }] }) },
   } as unknown as PaseoApi;
-  const job = { provider: "claude" as const, title: "t", prompt: "p", model: "claude-x", timeoutMs: 300, outputSchema: {}, notify: false, kind: "text" as const };
+  const job = { provider: "claude" as const, title: "t", prompt: "p", model: "claude-x", timeoutMs: 300, outputSchema: {}, notify: false as const };
   try {
     const started = Date.now();
     await expect(runWorker(paseo, root, job, () => undefined)).rejects.toThrow("did not start");
@@ -118,7 +118,7 @@ test("does not create a worker when quiet admission expires during model lookup"
     } },
   } as unknown as PaseoApi;
   try {
-    await expect(runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, kind: "text", admitted: () => admitted }, () => undefined)).rejects.toThrow("no longer admitted");
+    await expect(runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, admitted: () => admitted }, () => undefined)).rejects.toThrow("no longer admitted");
     expect(create).not.toHaveBeenCalled();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -170,7 +170,7 @@ test("does not create an agent after its model resolves beyond the deadline with
   vi.useFakeTimers();
   try {
     vi.setSystemTime(1_000);
-    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, kind: "text" }, () => undefined);
+    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false }, () => undefined);
     const rejected = expect(running).rejects.toThrow("time limit");
     await listing;
     vi.setSystemTime(3_000);
@@ -203,7 +203,7 @@ test("archives the exact handle returned after the deadline without reporting it
   vi.useFakeTimers();
   try {
     vi.setSystemTime(1_000);
-    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, kind: "text" }, onCreated);
+    const running = runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false }, onCreated);
     const rejected = expect(running).rejects.toThrow(/time limit|did not finish/);
     await creating;
     vi.setSystemTime(3_000);
@@ -233,16 +233,15 @@ test.each([
     providers: { listModels: async () => ({ models: [{ id: "claude-x" }] }) },
   } as unknown as PaseoApi;
   try {
-    await runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify, kind: "text" }, () => undefined).catch(() => undefined);
+    await runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify }, () => undefined).catch(() => undefined);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ background }));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-// A summary or description worker answers from its prompt alone, so a Claude one starts without the MCP
-// servers in M's Claude config (strict MCP mode, none passed) and without M's CLAUDE.md. A fetch worker
-// reads through M's servers, so it keeps them.
+// A summary worker answers from its prompt alone, so a Claude one starts without the MCP servers in
+// M's Claude config (strict MCP mode, none passed) and without M's CLAUDE.md.
 describe("what a worker is started with", () => {
   const created = async (start: (paseo: PaseoApi, root: string) => Promise<unknown>) => {
     const root = await mkdtemp(join(tmpdir(), "contextualise-workers-"));
@@ -264,24 +263,16 @@ describe("what a worker is started with", () => {
 
   test("a single-turn worker asks the daemon to archive it and still returns its terminal reply", async () => {
     const request = await created(async (paseo, root) => {
-      const result = await runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, kind: "text" }, () => undefined);
+      const result = await runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false }, () => undefined);
       expect(result).toBe("{}");
     });
     expect(request).toMatchObject({ autoArchive: true });
   });
 
   test("a text-only Claude worker gets no MCP servers, strict MCP mode, and no CLAUDE.md, still locked down", async () => {
-    const request = await created((paseo, root) => runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false, kind: "text" }, () => undefined));
+    const request = await created((paseo, root) => runWorker(paseo, root, { provider: "claude", title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, outputSchema: {}, notify: false }, () => undefined));
     expect(request.config.mcpServers).toEqual({});
     expect(request.config.options).toMatchObject({ extraArgs: { "strict-mcp-config": null }, disallowedTools: expect.arrayContaining(["Bash", "mcp__paseo"]) });
     expect(request.env).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" });
-  });
-
-  test("a fetch worker keeps M's MCP servers and setup", async () => {
-    const route = { provider: "claude" as const } as unknown as Parameters<typeof runFetchWorker>[2]["route"];
-    const request = await created((paseo, root) => runFetchWorker(paseo, root, { route, title: "t", prompt: "p", model: "claude-x", timeoutMs: 1_000, notify: false }, () => undefined));
-    expect(request.config.mcpServers).toBeUndefined();
-    expect(request.config.options).not.toHaveProperty("extraArgs");
-    expect(request.env).toBeUndefined();
   });
 });

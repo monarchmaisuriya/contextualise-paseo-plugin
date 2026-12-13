@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { TimelineFetch, TimelinePage } from "./chat-history";
-import { type ChatSummary, DUE_AFTER_MS, PIECE_BYTES, piecesOf, SUMMARY_MAX_CHARS, type SummarizeDeps, summarizeChat, SummaryStore, UPDATE_MIN_BYTES, unitOf } from "./chat-summaries";
+import { type ChatSummary, DUE_AFTER_MS, jsonObjectIn, PIECE_BYTES, piecesOf, SUMMARY_MAX_CHARS, type SummarizeDeps, summarizeChat, SummaryStore, UPDATE_MIN_BYTES, unitOf } from "./chat-summaries";
 
 type Item = Record<string, unknown>;
 const user = (text: string): Item => ({ type: "user_message", text });
@@ -295,5 +295,16 @@ describe("piecesOf", () => {
     for (const piece of pieces) expect(Buffer.byteLength(piece.text, "utf8")).toBeLessThanOrEqual(PIECE_BYTES);
     // The long unit fills two pieces: the first of them ends inside it, so it covers only the first unit.
     expect(pieces.map((piece) => piece.units)).toEqual([1, 1, 2]);
+  });
+});
+
+describe("jsonObjectIn", () => {
+  it("reads a helper's reply whose text holds code blocks, bare, wrapped in a fence, or inside a sentence", () => {
+    const reply = { title: "t", summary: "Uses `function f() {}` in a block:\n```ts\nf()\n```" };
+    expect(jsonObjectIn(JSON.stringify(reply))).toEqual(reply);
+    expect(jsonObjectIn(`\`\`\`json\n${JSON.stringify(reply)}\n\`\`\``)).toEqual(reply);
+    expect(jsonObjectIn(`Here it is:\n${JSON.stringify(reply)}\nDone.`)).toEqual(reply);
+    expect(() => jsonObjectIn("no json here")).toThrow("had no JSON object");
+    expect(() => jsonObjectIn("[1, 2]")).toThrow("had no JSON object");
   });
 });

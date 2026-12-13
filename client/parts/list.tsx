@@ -1,22 +1,8 @@
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Styles } from "../kit";
-import { actionColor, HEADING_SPACE, metaPlacement, PROSE_MAX_WIDTH, rowBackground, rowFrame } from "./rules";
-
-// A plugin screen's scrolling body: full width like Paseo's own list screens, not a centered column.
-export function Page({ styles, children }: { styles: Styles; children: ReactNode }) {
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {children}
-    </ScrollView>
-  );
-}
-
-// Long text (descriptions, readers) stays readable on wide windows; lists use the full width.
-export function Prose({ children }: { children: ReactNode }) {
-  return <View style={{ width: "100%", maxWidth: PROSE_MAX_WIDTH }}>{children}</View>;
-}
+import { actionColor, metaPlacement, rowBackground, rowFrame } from "./rules";
 
 export interface ListRowProps {
   title: string;
@@ -88,24 +74,6 @@ export function ListRow({ title, meta, icon, leading, trailing, onPress, selecte
         </View>
       )}
       {trailing}
-    </View>
-  );
-}
-
-// A group's heading, aligned with row text, closer to its rows than to the group above; the count
-// follows in a quieter style.
-export function SectionHeader({ label, count, action, styles }: { label: string; count?: number; action?: { label: string; onPress(): void }; styles: Styles }) {
-  return (
-    <View style={[styles.row, { paddingHorizontal: 12, marginTop: HEADING_SPACE.above, marginBottom: HEADING_SPACE.below }]}>
-      <Text style={[styles.heading, styles.grow]} accessibilityRole="header" numberOfLines={1}>
-        {label}
-        {count !== undefined ? <Text style={styles.count}>{`  ${count}`}</Text> : null}
-      </Text>
-      {action ? (
-        <Pressable onPress={action.onPress} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`${action.label}: ${label}`}>
-          <Text style={styles.link}>{action.label}</Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
