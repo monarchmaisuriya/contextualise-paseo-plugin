@@ -29,6 +29,8 @@ import { sharedFolderNote, unavailableNote, withoutSectionMarkers, withWorkspace
 
 // How long a new chat waits for its workspace's other chats to be listed; Paseo fails creation at 30 s.
 const WORKSPACE_CHATS_WAIT_MS = 5_000;
+// What Paseo's sidebar calls the group of workspaces that belong to no project.
+const NO_PROJECT = "No project";
 // One page of other chats' summaries in a tool answer (about 10,000 tokens), under what clients keep of
 // a tool's output.
 const WORKSPACE_CHATS_PAGE_BYTES = 14 * 1024;
@@ -108,7 +110,10 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   const realFolder = (path: string) => realpath(path).catch(() => path);
   // The Paseo home (plugin data lives at <home>/plugin-data/contextualise): never linkable.
   const paseoHome = async () => dirname(dirname(await deps.resolveRoot()));
-  const workspaceFolder = (workspace: { workspaceDirectory?: string | null; projectRootPath: string }) => workspace.workspaceDirectory ?? workspace.projectRootPath;
+  // Paseo always sends workspaceDirectory; projectRootPath is null for a workspace with no project.
+  const workspaceFolder = (workspace: { workspaceDirectory?: string | null; projectRootPath: string | null }) => workspace.workspaceDirectory || workspace.projectRootPath || "";
+  // The name Paseo shows for a workspace's project, or "No project" as its sidebar does.
+  const projectName = (workspace: { projectCustomName?: string | null; projectDisplayName: string | null }) => workspace.projectCustomName ?? workspace.projectDisplayName ?? NO_PROJECT;
   // The workspaces whose folder is this folder: one for a worktree workspace, several when local
   // workspaces share a folder.
   const workspacesAt = async (paseo: PaseoApi, folder: string) => {
@@ -136,7 +141,7 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
     const ids = only === undefined ? [...new Set([...Object.keys(folderLinks), ...Object.keys(attached)])] : [only];
     const labels = new Map<string, string>();
     const checked = (only === undefined || (folderLinks[only] ?? []).some((link) => link.workspaceId) || (attached[only] ?? []).length > 0);
-    if (checked) for await (const entry of allWorkspaces(paseo)) labels.set(entry.id, `${entry.projectCustomName ?? entry.projectDisplayName} / ${workspaceTitle(entry)}`);
+    if (checked) for await (const entry of allWorkspaces(paseo)) labels.set(entry.id, `${projectName(entry)} / ${workspaceTitle(entry)}`);
     const lapsed = (workspaceId: string, what: string) => {
       if (!checked || labels.has(workspaceId)) return false;
       console.error(`[contextualise] left attached workspace ${workspaceId} (${what}) out: Paseo no longer has it`);
@@ -644,7 +649,7 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
       const activity = workspaceTimes(agents, others);
       const offered: { workspaceId: string; name: string; project: string; path: string; branch: string | null; activeAt: string | null; attaches: "worktree" | "workspace"; repositories: string[] }[] = [];
       for (const entry of others) {
-        const row = { workspaceId: entry.id, name: workspaceTitle(entry), project: entry.projectCustomName ?? entry.projectDisplayName, branch: entry.gitRuntime?.currentBranch ?? null, activeAt: isoTime(activity.get(entry.id)) };
+        const row = { workspaceId: entry.id, name: workspaceTitle(entry), project: projectName(entry), branch: entry.gitRuntime?.currentBranch ?? null, activeAt: isoTime(activity.get(entry.id)) };
         if (entry.workspaceKind === "worktree") {
           const path = await attachableFolder(entry.folder, folder, true).catch(() => null);
           if (path && !attachedPaths.some((attached) => within(attached, path) || within(path, attached))) offered.push({ ...row, path, attaches: "worktree", repositories: [] });

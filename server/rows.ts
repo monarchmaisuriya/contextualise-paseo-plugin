@@ -30,10 +30,12 @@ export function workspaceTitle(workspace: Pick<DirectoryWorkspace, "name" | "tit
   return workspace.title?.trim() || workspace.name;
 }
 
-// "project / workspace", or just the project for a plain folder named like it.
+// "project / workspace", or just the project for a plain folder named like it, or just the
+// workspace when it belongs to no project.
 export function workspaceLabel(workspace: DirectoryWorkspace): string {
   const title = workspaceTitle(workspace);
-  return title === workspace.projectDisplayName ? title : `${workspace.projectDisplayName} / ${title}`;
+  const project = workspace.projectDisplayName;
+  return project === null || title === project ? title : `${project} / ${title}`;
 }
 
 // The workspace's own title, as Paseo's sidebar shows it: a worktree is one task, and Paseo gives
@@ -43,7 +45,7 @@ function taskTitle(workspace: DirectoryWorkspace | undefined): string | null {
   if (!workspace) return null;
   // Only a title Paseo or the user set: a name Paseo derived from the folder or branch is not one.
   const title = workspace.title?.trim();
-  const plain = [workspace.worktreeSlug, workspace.gitRuntime?.currentBranch, workspace.projectDisplayName, basename(workspace.workspaceDirectory ?? workspace.projectRootPath)];
+  const plain = [workspace.worktreeSlug, workspace.gitRuntime?.currentBranch, workspace.projectDisplayName, basename(workspace.workspaceDirectory ?? workspace.projectRootPath ?? "")];
   return title && !plain.includes(title) ? title : null;
 }
 

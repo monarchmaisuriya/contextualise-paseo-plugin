@@ -1,6 +1,6 @@
 <img src="contextualise.png" width="96" alt="Contextualise logo">
 
-Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.21.1.
+Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.22.0.
 
 # contextualise
 
@@ -11,7 +11,7 @@ Requires Paseo 0.21.1 or newer.
 ## Install
 
 ```bash
-paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.44.1
+paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.44.2
 ```
 
 ## Removed in 0.44.0
