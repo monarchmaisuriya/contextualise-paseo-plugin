@@ -8,9 +8,10 @@ export interface DirectoryWorkspace {
   id: string;
   name: string;
   title?: string | null;
-  projectDisplayName: string;
+  // Null when the workspace belongs to no project.
+  projectDisplayName: string | null;
   workspaceDirectory?: string;
-  projectRootPath: string;
+  projectRootPath: string | null;
   labels?: string[];
   workspaceKind?: string;
   worktreeSlug?: string;

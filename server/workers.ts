@@ -119,7 +119,7 @@ export function workerWorkspace(paseo: PaseoApi, root: string, deadline: number)
     let cursor: string | undefined;
     do {
       const { entries, pageInfo } = await within(() => paseo.workspaces.list({ includeBackground: true, page: { limit: 200, ...(cursor ? { cursor } : {}) } }));
-      const found = entries.find((workspace) => [workspace.workspaceDirectory, workspace.projectRootPath].some((folder) => folder !== undefined && (resolve(folder) === real || resolve(folder) === resolve(dir))));
+      const found = entries.find((workspace) => [workspace.workspaceDirectory, workspace.projectRootPath].some((folder) => folder != null && (resolve(folder) === real || resolve(folder) === resolve(dir))));
       if (found) return found.id;
       cursor = pageInfo.hasMore && pageInfo.nextCursor ? pageInfo.nextCursor : undefined;
     } while (cursor);

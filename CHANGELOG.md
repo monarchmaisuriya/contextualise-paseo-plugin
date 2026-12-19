@@ -2,6 +2,12 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.44.2] - 2026-12-19
+
+- Fixed for Paseo 0.22.0: once any workspace that belongs to no project existed, Contextualise's background workers (chat summaries) could not start; their workspace lookup stopped on the missing project folder. Workspaces with no project are now skipped in that lookup.
+- A workspace that belongs to no project is named by its own title instead of "null / title" in attached workspaces and chat rows, and under "No project" in the Workspaces tab's suggestions.
+- Built against Paseo plugin SDK 0.22.0. Still runs on Paseo 0.21.1 or later.
+
 ## [0.44.1] - 2026-12-13
 
 - The Attached button's Chats tab no longer shows the line "Adds a chat snapshot to this message, not a workspace link." under its search box.

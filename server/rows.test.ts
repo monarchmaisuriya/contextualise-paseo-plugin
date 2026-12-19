@@ -24,6 +24,10 @@ describe("workspace names", () => {
     expect(workspaceLabel(worktree())).toBe("payments / Review PR 5854");
     expect(workspaceLabel(worktree({ title: null, name: "payments" }))).toBe("payments");
   });
+
+  it("names only the workspace when it belongs to no project", () => {
+    expect(workspaceLabel(worktree({ projectDisplayName: null, projectRootPath: null }))).toBe("Review PR 5854");
+  });
 });
 
 describe("agentTitle", () => {

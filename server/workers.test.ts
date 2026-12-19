@@ -276,3 +276,20 @@ describe("what a worker is started with", () => {
     expect(request.env).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" });
   });
 });
+
+test("finds its worker workspace past a workspace that belongs to no project", async () => {
+  const root = await mkdtemp(join(tmpdir(), "contextualise-workers-"));
+  const create = vi.fn();
+  const paseo = {
+    workspaces: {
+      list: async () => ({ entries: [{ id: "scratch", workspaceDirectory: "/scratch", projectRootPath: null }, { id: "w1", workspaceDirectory: join(root, "workers"), projectRootPath: null }], pageInfo: { hasMore: false } }),
+      create,
+    },
+  } as unknown as PaseoApi;
+  try {
+    await expect(workerWorkspace(paseo, root, Date.now() + 5_000)).resolves.toBe("w1");
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
