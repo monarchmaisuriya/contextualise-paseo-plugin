@@ -43,7 +43,6 @@ export const CONVERSATION_TOOL = "conversation_read";
 const LEGACY_KNOWLEDGE_SERVER = "paseo-contextualise";
 
 interface WorkspaceDeps {
-  resolveRoot: () => Promise<string>;
   settings: () => Promise<SnapshotSettings>;
 }
 
@@ -72,7 +71,7 @@ const CONVERSATION_PAGE = 40;
 // attachment_updates, and summaries of a workspace's other chats.
 export function contributeWorkspaces(server: PluginServerContext, deps: WorkspaceDeps): WorkspaceContribution {
   // Kept files stay in the knowledge folder earlier versions used, so nothing saved is lost.
-  const dataDir = async () => join(await deps.resolveRoot(), "knowledge");
+  const dataDir = async () => join(server.dataDir, "knowledge");
   const links = new WorkspaceLinks(dataDir);
   // Off means off: settings that cannot be read count as off for every switch. The cause is logged
   // once until the settings read again, so a broken settings file is seen in the log without flooding it.
@@ -109,7 +108,7 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   }
   const realFolder = (path: string) => realpath(path).catch(() => path);
   // The Paseo home (plugin data lives at <home>/plugin-data/contextualise): never linkable.
-  const paseoHome = async () => dirname(dirname(await deps.resolveRoot()));
+  const paseoHome = async () => dirname(dirname(server.dataDir));
   // Paseo always sends workspaceDirectory; projectRootPath is null for a workspace with no project.
   const workspaceFolder = (workspace: { workspaceDirectory?: string | null; projectRootPath: string | null }) => workspace.workspaceDirectory || workspace.projectRootPath || "";
   // The name Paseo shows for a workspace's project, or "No project" as its sidebar does.
@@ -292,7 +291,7 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
       if (blocked.length > 0) policyBlocked.set(request.provider, blocked);
       else policyBlocked.delete(request.provider);
     }
-    if (isWorkerCwd(await deps.resolveRoot(), request.cwd)) return request;
+    if (isWorkerCwd(server.dataDir, request.cwd)) return request;
     const opened = request as typeof request & { tools?: unknown[] };
     if (capabilities?.tools === false) return request;
     const allowed = (tool: { name: string }) => !capabilities?.disabledTools.includes(tool.name);
@@ -303,7 +302,7 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   // Every new chat gets its workspace's attached folders, the history note, and its workspace's other
   // chats. It must never stop a chat being created, so every failure becomes one line in the prompt.
   server.addHook("agent.create.before", async ({ request }, { paseo }) => {
-    if (isWorkerCwd(await deps.resolveRoot(), request.config.cwd)) return { ...request, config: { ...request.config, mcpServers: request.config.mcpServers ?? {} } };
+    if (isWorkerCwd(server.dataDir, request.config.cwd)) return { ...request, config: { ...request.config, mcpServers: request.config.mcpServers ?? {} } };
     const linked = await linkedFor(paseo, request);
     const others = await workspaceChatsFor(paseo, linked);
     const made = await withHistory(withLinks(withoutLegacyKnowledge(request), linked.chat));
@@ -341,16 +340,15 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   // never left pending for M. attachment_updates reads only what M attached to this chat, so it is
   // approved like the history tools: M never has to approve it each turn. Each is matched by its exact
   // server and tool name; every other request is left to M.
-  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
-    if (isWorkerCwd(await deps.resolveRoot(), agent.cwd)) {
+  server.addHook("agent.permission.before", async ({ agent, request }) => {
+    if (isWorkerCwd(server.dataDir, agent.cwd)) {
       console.log(`[contextualise] denied helper agent ${agent.id} the tool ${request.name}`);
-      await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "deny", message: "Contextualise helper agents answer from their prompt alone and may not use tools." } });
-      return;
+      return { type: "deny" as const, message: "Contextualise helper agents answer from their prompt alone and may not use tools." };
     }
     const asked = requestedTool(request);
     const isHistory = asked !== null && (isHistoryTool(asked) || (asked.server === HISTORY_TOOL_SERVER && asked.tool === ATTACHMENT_UPDATES_TOOL)) && (await historyOn());
     if (!isHistory || !(await switchOn("knowledgeAutoApproveTools"))) return;
-    await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
+    return { type: "allow" as const };
   });
 
   // After each turn, the chat's running summary is brought up to date once it has been quiet.
@@ -373,13 +371,14 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
     await addCompactionRows(paseo, agent.id, noted).catch((error: unknown) => console.error(`[contextualise] could not note a compaction in agent ${agent.id}: ${String(error)}`));
   });
   // Answers at once; the status row follows when the chat's history is read (a long one can take
-  // longer than an RPC may wait). A failed read leaves a row saying why.
-  server.handle(historyCommandRpc, async ({ agentId, action }, { paseo }) => {
+  // longer than an RPC may wait). It is read with the plugin's own API: the one a call receives stops
+  // working when the call returns. A failed read leaves a row saying why.
+  server.handle(historyCommandRpc, async ({ agentId, action }) => {
     if (action !== "status") await chatHistory.off.set(agentId, action === "off");
     // A chat kept to itself is not summarised for other chats either.
     if (action === "off") await summaries.forget(agentId);
-    const append = (data: { title: string; lines: string[] }) => paseo.agents.ref(agentId).timeline.append({ type: "plugin", id: `history-status-${Date.now()}`, kind: HISTORY_ROW_KIND, version: 1, data });
-    void historyStatus(chatHistory, paseo, agentId)
+    const append = (data: { title: string; lines: string[] }) => server.paseo.agents.ref(agentId).timeline.append({ type: "plugin", id: `history-status-${Date.now()}`, kind: HISTORY_ROW_KIND, version: 1, data });
+    void historyStatus(chatHistory, server.paseo, agentId)
       .then(append, (error: unknown) => append({ title: "Chat history status could not be read", lines: [String(error).slice(0, 400)] }))
       .catch((error: unknown) => console.error(`[contextualise] could not add the /history row to agent ${agentId}: ${String(error)}`));
     return { title: action === "status" ? "Reading this chat's history" : `Chat history tools turned ${action} for this chat`, lines: [] };
@@ -423,8 +422,8 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   // The other chats of a workspace that are M's own (not workers or background agents), archived ones
   // included, newest first, without the chat asking: what the workspace history tools read.
   const workspaceChats = async (paseo: PaseoApi, workspaceId: string, callerId: string): Promise<AttachedChat[]> => {
-    const [agents, background, root] = await Promise.all([listAgents(paseo), backgroundWorkspaces(paseo), deps.resolveRoot()]);
-    const chats = agents.filter((agent) => agent.id !== callerId && agent.workspaceId === workspaceId && isUserChat(root, agent, background));
+    const [agents, background] = await Promise.all([listAgents(paseo), backgroundWorkspaces(paseo)]);
+    const chats = agents.filter((agent) => agent.id !== callerId && agent.workspaceId === workspaceId && isUserChat(server.dataDir, agent, background));
     return newestFirst(chats, (agent) => agent.updatedAt).map((agent) => ({ id: agent.id, title: agent.title?.trim() || agent.id, workspace: "this workspace" }));
   };
   const workspaceHistory = { off: chatHistory.off, enabled: historyOn, chats: workspaceChats, summaries: async () => {
@@ -451,10 +450,10 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
   // is followed once, from its earliest start): its grants, and its workspace's attached folders and
   // workspaces. Only M's own chats, and none with /history off.
   const updateSubjects = async (paseo: PaseoApi, caller: { id: string; workspaceId: string | null }, grants: readonly UpdatesGrant[]): Promise<Subject[]> => {
-    const [agents, off, background, root] = await Promise.all([listAgents(paseo), chatHistory.off.offChats(), backgroundWorkspaces(paseo), deps.resolveRoot()]);
+    const [agents, off, background] = await Promise.all([listAgents(paseo), chatHistory.off.offChats(), backgroundWorkspaces(paseo)]);
     const byId = new Map(agents.map((agent) => [agent.id, agent]));
     const titleOf = (chatId: string) => byId.get(chatId)?.title?.trim() || chatId;
-    const followable = (chatId: string) => !off.has(chatId) && (!byId.has(chatId) || isUserChat(root, byId.get(chatId)!, background));
+    const followable = (chatId: string) => !off.has(chatId) && (!byId.has(chatId) || isUserChat(server.dataDir, byId.get(chatId)!, background));
     const ref = paseo.agents.ref(caller.id);
     await ref.refresh().catch(() => undefined);
     const createdAt = (ref.current() as { createdAt?: string } | null)?.createdAt ?? new Date().toISOString();
@@ -534,15 +533,14 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
       await ref.refresh();
       const current = ref.current() as { archivedAt?: string | null; internal?: boolean; status?: string } | null;
       if (!current || current.archivedAt || current.status === "running" || current.status === "initializing") return false;
-      return isUserChat(await deps.resolveRoot(), { ...chat, internal: current.internal }, await backgroundWorkspaces(paseo)) && !(await chatHistory.off.isOff(chat.id));
+      return isUserChat(server.dataDir, { ...chat, internal: current.internal }, await backgroundWorkspaces(paseo)) && !(await chatHistory.off.isOff(chat.id));
     },
     timeline: timelineOf,
     write: async (paseo, chat, prompt, admitted) => {
       const values = await deps.settings();
       const provider = providerFor(values.workspaceSummaryProvider, chat.provider);
-      const root = await deps.resolveRoot();
       if (!admitted()) throw new Error(`Chat ${chat.id} became active before its summary worker started`);
-      return runWorker(paseo, root, { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title: `contextualise: summarise chat ${chat.id}`, prompt, timeoutMs: SUMMARY_WORKER_MS, outputSchema: SUMMARY_OUTPUT_SCHEMA as unknown as Record<string, unknown>, notify: values.notifyBackgroundWork, admitted }, () => undefined);
+      return runWorker(paseo, server.dataDir, { provider, model: provider === "claude" ? values.claudeFetchModel : values.codexFetchModel, title: `contextualise: summarise chat ${chat.id}`, prompt, timeoutMs: SUMMARY_WORKER_MS, outputSchema: SUMMARY_OUTPUT_SCHEMA as unknown as Record<string, unknown>, notify: values.notifyBackgroundWork, admitted }, () => undefined);
     },
   });
   // The section for a new chat in workspace W: every other chat of W that is M's own and not archived,
@@ -557,9 +555,9 @@ export function contributeWorkspaces(server: PluginServerContext, deps: Workspac
     });
     return Promise.race([
       (async () => {
-        const [agents, background, off, entries, root] = await Promise.all([listAgents(paseo, false), backgroundWorkspaces(paseo), chatHistory.off.offChats(), summaryStore.all(), deps.resolveRoot()]);
+        const [agents, background, off, entries] = await Promise.all([listAgents(paseo, false), backgroundWorkspaces(paseo), chatHistory.off.offChats(), summaryStore.all()]);
         const chats = newestFirst(
-          agents.filter((agent) => agent.id !== excluding && agent.workspaceId === workspaceId && !agent.archivedAt && isUserChat(root, agent, background) && !off.has(agent.id)),
+          agents.filter((agent) => agent.id !== excluding && agent.workspaceId === workspaceId && !agent.archivedAt && isUserChat(server.dataDir, agent, background) && !off.has(agent.id)),
           (agent) => agent.updatedAt,
         );
         return { chats, entries };

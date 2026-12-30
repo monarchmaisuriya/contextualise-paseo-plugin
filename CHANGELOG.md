@@ -2,6 +2,14 @@
 
 All notable changes follow [semantic versioning](https://semver.org).
 
+## [0.45.0] - 2026-12-30
+
+- Requires Paseo 0.23.0 or later. Older Paseo keeps working with Contextualise 0.44.2.
+- Fixed for Paseo 0.23: `/history` showed no status row, because Paseo now ends a call's access when the call returns.
+- Fixed for Paseo 0.23: history tools approved automatically, and tools denied to summary helpers, are now decided before Paseo shows the request, so no answered request is left waiting.
+- Fixed: one failed lookup of the host no longer breaks Attach > Chat until the plugin reloads.
+- Built against Paseo plugin SDK 0.23.2.
+
 ## [0.44.2] - 2026-12-19
 
 - Fixed for Paseo 0.22.0: once any workspace that belongs to no project existed, Contextualise's background workers (chat summaries) could not start; their workspace lookup stopped on the missing project folder. Workspaces with no project are now skipped in that lookup.

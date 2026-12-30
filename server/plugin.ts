@@ -12,12 +12,11 @@ const READINGS_CACHE_MS = 30_000;
 const DIRECTORY_CACHE_MS = 5_000;
 
 // Attach > Chat and Attach > Terminal output, then everything workspace-scoped. Returns the cleanup.
-export function contributeAttachments(server: PluginServerContext, resolveRoot: () => Promise<string>) {
+export function contributeAttachments(server: PluginServerContext) {
   const settings = server.registerSettings(snapshotSettings);
   const readings = new Memo(READINGS_CACHE_MS);
   const agentReadings = new AgentReadings();
   const directories = new Memo(DIRECTORY_CACHE_MS);
-  let serverId: Promise<string> | null = null;
 
   async function currentSettings(): Promise<SnapshotSettings> {
     const state = await settings.read();
@@ -29,11 +28,10 @@ export function contributeAttachments(server: PluginServerContext, resolveRoot: 
 
   server.handle(searchAgentsRpc, async ({ query }, { paseo }) => {
     const options = await currentSettings();
-    serverId ??= paseo.hosts.list().then((hosts) => hosts.self.serverId);
     // Both plugins' background agents run under the Paseo home's plugin-data folder.
-    const pluginData = dirname(await resolveRoot());
+    const pluginData = dirname(server.dataDir);
     const isBackground = (agent: { cwd?: string }) => Boolean(agent.cwd) && (resolve(agent.cwd as string) === pluginData || resolve(agent.cwd as string).startsWith(`${pluginData}${sep}`));
-    return { items: await searchAgents(paseo, await directory(paseo), query, options, { readings: agentReadings, serverId: await serverId, isBackground, conversationGrant: workspaces.conversationGrant }) };
+    return { items: await searchAgents(paseo, await directory(paseo), query, options, { readings: agentReadings, serverId: server.host.id, isBackground, conversationGrant: workspaces.conversationGrant }) };
   });
 
   server.handle(searchTerminalsRpc, async ({ query }, { paseo }) => {
@@ -41,7 +39,7 @@ export function contributeAttachments(server: PluginServerContext, resolveRoot: 
     return { items: await searchTerminals(paseo, readings, await directory(paseo), query, options, workspaces.attachmentGrant) };
   });
 
-  const workspaces = contributeWorkspaces(server, { resolveRoot, settings: currentSettings });
+  const workspaces = contributeWorkspaces(server, { settings: currentSettings });
 
   return async () => {
     readings.clear();
