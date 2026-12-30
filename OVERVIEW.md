@@ -10,7 +10,7 @@ Workspace context is loaded on demand: chats can find other chats in the same wo
 
 ## Attaching context
 
-Contextualise adds three attachment sources, on Paseo 0.21.1 or newer:
+Contextualise adds three attachment sources, on Paseo 0.23.0 or newer:
 
 - **Chat**: one agent's most recent turns, from any workspace or provider. Clicking the attachment opens that agent. The receiving chat can read the whole conversation with `conversation_read`, approving each call.
 - **Workspace**: a removable reference that grants no access until sent and approved with `workspace_attach`. It creates the same persistent workspace link as the Attached button; new folder permissions require a new or forked chat.
@@ -30,4 +30,4 @@ Attached workspaces, the grant secret, chat history switches, and optional chat 
 
 Settings > Contextualise has the chat history switches (history tools, reading without asking, chat summaries, helper notifications), and under More settings: chat summary limits, attachment sizes, how Attach list rows read, and the helper agents' models.
 
-Invalid settings stop attachments with an error until they are fixed or reset. Secret redaction cannot be switched off. Requires Paseo 0.21.1.
+Invalid settings stop attachments with an error until they are fixed or reset. Secret redaction cannot be switched off. Requires Paseo 0.23.0.

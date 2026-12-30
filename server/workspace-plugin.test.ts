@@ -7,6 +7,7 @@ import { snapshotSettingsSchema, type SnapshotSettings } from "../shared/contrac
 import { WorkspaceLinks } from "./links";
 import { SECTION_END, SECTION_START } from "./prompt-section";
 import { contributeWorkspaces, type WorkspaceContribution } from "./workspace-plugin";
+import { callScoped } from "./test-scoped-paseo";
 
 type Handler = (...args: never[]) => unknown;
 const REQUEST_HOOKS = new Set(["workspace.create.before", "agent.create.before", "agent.open.before"]);
@@ -21,7 +22,12 @@ describe("contributeWorkspaces", () => {
   const before = new Map<string, Handler>();
   const rpcs = new Map<string, Handler>();
   const on = new Map<string, Handler[]>();
-  const respondToPermission = vi.fn(async () => {});
+  // What the permission hook decided, by request id. Paseo 0.23 has not listed the request while the hook
+  // runs, so answering it any other way is not possible.
+  const decided = new Map<string, unknown>();
+  const respondToPermission = async () => {
+    throw new Error("the request is not pending yet");
+  };
   const workspaceEntries: { id: string; workspaceDirectory: string; background?: boolean; projectId?: string; name?: string; projectDisplayName?: string; workspaceKind?: string; gitRuntime?: { currentBranch: string } }[] = [];
   const projectEntries: { projectId: string; projectDisplayName: string; projectCustomName?: string | null; projectRootPath: string }[] = [];
   const agentEntries: { agent: Record<string, unknown> }[] = [];
@@ -53,9 +59,19 @@ describe("contributeWorkspaces", () => {
   };
   const create = (cwd: string, config: Record<string, unknown> = {}) =>
     (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string; mcpServers: Record<string, unknown> } }>)({ request: { config: { provider: "claude", cwd, ...config } } }, { paseo });
-  const call = (name: string, input: unknown) => (rpcs.get(name) as (input: unknown, context: unknown) => Promise<unknown>)(input, { paseo });
+  const call = async (name: string, input: unknown) => {
+    const scoped = callScoped(paseo);
+    try {
+      return await (rpcs.get(name) as (input: unknown, context: unknown) => Promise<unknown>)(input, { paseo: scoped.api });
+    } finally {
+      scoped.end();
+    }
+  };
   const emit = async (name: string, event: unknown) => {
-    for (const handler of on.get(name) ?? []) await (handler as (event: unknown, context: unknown) => Promise<void>)(event, { paseo });
+    for (const handler of on.get(name) ?? []) {
+      const decision = await (handler as (event: unknown, context: unknown) => Promise<unknown>)(event, { paseo });
+      if (decision !== undefined) decided.set((event as { request: { id: string } }).request.id, decision);
+    }
   };
 
   it("tells new chats to request approval for workspace attachments", async () => {
@@ -116,7 +132,7 @@ describe("contributeWorkspaces", () => {
     before.clear();
     rpcs.clear();
     on.clear();
-    respondToPermission.mockClear();
+    decided.clear();
     // Paseo knows the test repository as a project with one workspace.
     workspaceEntries.length = 0;
     workspaceEntries.push({ id: "w-top", workspaceDirectory: top, projectId: "p-top" });
@@ -126,9 +142,10 @@ describe("contributeWorkspaces", () => {
       // Request hooks (their result replaces the request) apart from event hooks, which only observe.
       addHook: (name: string, handler: Handler) => (REQUEST_HOOKS.has(name) ? before.set(name, handler) : on.set(name, [...(on.get(name) ?? []), handler])),
       handle: (contract: { name: string }, handler: Handler) => rpcs.set(contract.name, handler),
+      paseo,
+      dataDir: join(home, "plugin-data", "contextualise"),
     };
     contribution = contributeWorkspaces(server as never, {
-      resolveRoot: async () => join(home, "plugin-data", "contextualise"),
       settings: async () => {
         if (settingsProblem) throw settingsProblem;
         return values;
@@ -221,7 +238,7 @@ describe("contributeWorkspaces", () => {
     try {
       await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p1", name: "mcp__paseo__history_search" } });
       await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "p2", name: "mcp__paseo__history_search" } });
-      expect(respondToPermission).not.toHaveBeenCalled();
+      expect([...decided]).toEqual([]);
       const causes = logged.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("count as off"));
       expect(causes).toEqual([expect.stringMatching(/^\[contextualise\] .*settings file is broken/)]);
     } finally {
@@ -306,9 +323,9 @@ describe("contributeWorkspaces", () => {
         expect(found).toContain("the list import in a-old");
         expect(found).toContain("the list import in a-archived");
         for (const left of ["a-new", "a-worker", "a-internal", "a-bg", "a-elsewhere"]) expect(found).not.toContain(`the list import in ${left}`);
-        respondToPermission.mockClear();
+        decided.clear();
         await emit("agent.permission.before", { agent: { id: "a-new", cwd: top }, request: { id: "p-ws", name: "mcp__paseo__workspace_history_search" } });
-        expect(respondToPermission).not.toHaveBeenCalled();
+        expect([...decided]).toEqual([]);
       } finally {
         agents.ref = original;
       }
@@ -487,30 +504,29 @@ describe("contributeWorkspaces", () => {
     });
 
     it("allows a history tool asked for through Paseo's tool server", async () => {
-      respondToPermission.mockClear();
+      decided.clear();
       await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "h1", name: "mcp__paseo__history_search" } });
       await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "h2", name: "mcp__paseo__spawn_agent" } });
-      expect(respondToPermission).toHaveBeenCalledTimes(1);
-      expect(respondToPermission).toHaveBeenCalledWith({ requestId: "h1", response: { behavior: "allow" } });
+      expect([...decided]).toEqual([["h1", { type: "allow" }]]);
     });
 
     it("never approves conversation_read, workspace_attach, or the tools that read other chats", async () => {
-      respondToPermission.mockClear();
+      decided.clear();
       for (const tool of ["conversation_read", "workspace_attach", "attached_history_search", "workspace_history_search"]) {
         await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: tool, name: `mcp__paseo__${tool}` } });
         await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: `${tool}-mcp`, name: tool, mcp: { server: "paseo", tool } } });
       }
-      expect(respondToPermission).not.toHaveBeenCalled();
+      expect([...decided]).toEqual([]);
     });
 
     it("denies every tool a summary helper asks for, so none waits for M", async () => {
-      respondToPermission.mockClear();
+      decided.clear();
       const helper = join(home, "plugin-data", "contextualise", "workers");
       await emit("agent.permission.before", { agent: { id: "w1", cwd: helper }, request: { id: "t1", name: "mcp__my-jira__get_issue" } });
       await emit("agent.permission.before", { agent: { id: "w1", cwd: join(helper, "sub") }, request: { id: "t2", name: "mcp__paseo__history_search" } });
-      expect(respondToPermission.mock.calls.map((call) => (call as unknown as [{ requestId: string; response: { behavior: string } }])[0])).toEqual([
-        { requestId: "t1", response: { behavior: "deny", message: expect.any(String) } },
-        { requestId: "t2", response: { behavior: "deny", message: expect.any(String) } },
+      expect([...decided]).toEqual([
+        ["t1", { type: "deny", message: expect.any(String) }],
+        ["t2", { type: "deny", message: expect.any(String) }],
       ]);
     });
 
@@ -561,9 +577,9 @@ describe("contributeWorkspaces", () => {
       expect(readLine).toBeDefined();
       expect((await updates.execute({ grants: [readLine!.split("with grant: ")[1].trim()] }, asChat)).text).toContain("1 grant refused: not written by Contextualise, or changed.");
       // Approved without M, like the history tools.
-      respondToPermission.mockClear();
+      decided.clear();
       await emit("agent.permission.before", { agent: { id: "a1", cwd: top }, request: { id: "u1", name: "mcp__paseo__attachment_updates" } });
-      expect(respondToPermission).toHaveBeenCalledWith({ requestId: "u1", response: { behavior: "allow" } });
+      expect([...decided]).toEqual([["u1", { type: "allow" }]]);
       // New chats are told to call it every turn.
       const made = (await (before.get("agent.create.before") as (input: unknown, context: unknown) => Promise<{ config: { systemPrompt?: string } }>)({ request: { config: { provider: "claude", cwd: top } } }, { paseo })).config;
       expect(made.systemPrompt).toContain("at the start of every turn, before answering, call it");
@@ -825,11 +841,11 @@ describe("contributeWorkspaces", () => {
           // The chat itself is never searched as an attached chat, even inside an attached workspace.
           expect((await search.execute({ query: "list" }, { agent: { id: "a-render", workspaceId: "w1" }, paseo })).text).toContain("No chats to search");
           // Unlike the history tools, it is left to M on every call.
-          respondToPermission.mockClear();
+          decided.clear();
           await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-attached", name: "mcp__paseo__attached_history_search" } });
           await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-load", name: "mcp__paseo__attached_history_load" } });
           await emit("agent.permission.before", { agent: { id: "a-own", cwd: top }, request: { id: "p-codex", name: "CodexMcpElicitation", metadata: { serverName: "paseo" }, description: 'Allow the paseo MCP server to run tool "attached_history_search"?' } });
-          expect(respondToPermission).not.toHaveBeenCalled();
+          expect([...decided]).toEqual([]);
           await call("links.remove", { workspaceId: "w1", attachedWorkspaceId: "wd" });
           expect((await search.execute({ query: "list" }, asChat)).text).toContain("No chats to search");
         } finally {

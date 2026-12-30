@@ -1,17 +1,17 @@
 <img src="contextualise.png" width="96" alt="Contextualise logo">
 
-Requires Paseo 0.21.1 or later on the daemon and app. Development contracts are pinned to SDK 0.22.0.
+Requires Paseo 0.23.0 or later on the daemon and app. Development contracts are pinned to SDK 0.23.2.
 
 # contextualise
 
 A [Paseo](https://paseo.sh) plugin that attaches context to a prompt (another agent's conversation, a workspace, or terminal output), links workspaces so every new chat in one can read and edit another, keeps attachments current, and lets every chat recover its own history word for word.
 
-Requires Paseo 0.21.1 or newer.
+Requires Paseo 0.23.0 or newer.
 
 ## Install
 
 ```bash
-paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.44.2
+paseo plugin install git:monarchmaisuriya/contextualise-paseo-plugin --ref v0.45.0
 ```
 
 ## Removed in 0.44.0

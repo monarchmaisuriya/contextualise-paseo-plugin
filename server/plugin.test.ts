@@ -19,8 +19,9 @@ beforeEach(() => {
     registerSettings: () => ({ read: async () => ({ status: "ready", revision: "r", values }), subscribe: () => () => {} }),
     handle: (contract: { name: string }, handler: unknown) => rpcs.set(contract.name, handler),
     addHook: (name: string) => hooks.push(name),
+    dataDir: join(home, "plugin-data", "contextualise"),
   };
-  stop = contributeAttachments(server as never, async () => join(home, "plugin-data", "contextualise"));
+  stop = contributeAttachments(server as never);
 });
 afterEach(async () => {
   await stop();
